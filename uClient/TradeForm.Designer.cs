@@ -166,6 +166,7 @@ namespace uClient
             this.nudBuyOpen = new System.Windows.Forms.NumericUpDown();
             this.nudBuyLots = new System.Windows.Forms.NumericUpDown();
             this.chkBuyOpen = new System.Windows.Forms.CheckBox();
+            this.checkBox_Reverse = new System.Windows.Forms.CheckBox();
             this.groupBox2.SuspendLayout();
             this.tabControl1.SuspendLayout();
             this.tabPage1.SuspendLayout();
@@ -868,6 +869,7 @@ namespace uClient
             // 
             // tabPage6
             // 
+            this.tabPage6.Controls.Add(this.checkBox_Reverse);
             this.tabPage6.Controls.Add(this.checkBox_Event);
             this.tabPage6.Controls.Add(this.numericUpDown_QuotaCheck);
             this.tabPage6.Controls.Add(this.label5);
@@ -2029,6 +2031,17 @@ namespace uClient
             this.chkBuyOpen.UseVisualStyleBackColor = true;
             this.chkBuyOpen.CheckedChanged += new System.EventHandler(this.chkBuyOpen_CheckedChanged);
             // 
+            // checkBox_Reverse
+            // 
+            this.checkBox_Reverse.AutoSize = true;
+            this.checkBox_Reverse.Location = new System.Drawing.Point(421, 37);
+            this.checkBox_Reverse.Name = "checkBox_Reverse";
+            this.checkBox_Reverse.Size = new System.Drawing.Size(75, 23);
+            this.checkBox_Reverse.TabIndex = 51;
+            this.checkBox_Reverse.Text = "Reverse";
+            this.checkBox_Reverse.UseVisualStyleBackColor = true;
+            this.checkBox_Reverse.Click += new System.EventHandler(this.checkBox_Reverse_CheckedChanged);
+            // 
             // TradeForm
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(8F, 16F);
@@ -2245,6 +2258,7 @@ namespace uClient
         public System.Windows.Forms.CheckBox checkBox_Event;
         public System.Windows.Forms.TextBox textBox_eventConfig;
         public System.Windows.Forms.Label label9;
+        public System.Windows.Forms.CheckBox checkBox_Reverse;
 
         /// <summary>
         /// 设计器默认设置components为private,由于子类需要管理该Object,通过重新定义一个属性或字段访问

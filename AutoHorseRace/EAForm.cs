@@ -638,7 +638,7 @@ namespace AutoHorseRace
                 _Log.LogInfo($"删除挂单:[{deleteAll["message"]}]");
 
                 // 2. 清理本地数据库中的开仓记录标记
-                DBHelper.deleteOpenBetRecord(_EAAccount.UserCode, _Config.CurrentRaceDate, _Config.CurrentRaceType, _Config.CurrentRaceNo);
+                //DBHelper.deleteOpenBetRecord(_EAAccount.UserCode, _Config.CurrentRaceDate, _Config.CurrentRaceType, _Config.CurrentRaceNo);
 
                 // 🔧 deleteOpenBetRecord 删的是"bet_executed_amount=0 且 total_bet_amount=bet_pending_amount"这批记录，
                 // 跟内存里 ComboTradeState 完全没成交、纯挂单的那批是同一批。数据库行被删掉了，
@@ -1137,6 +1137,7 @@ namespace AutoHorseRace
             checkBoxAutoDeletePendingOrder.Checked = _Config.AutoDeletePendingOrder;
             checkBoxAutoClosePosition.Checked = _Config.AutoClosePosition;
             checkBoxAutoRefreshBetting.Checked = _Config.AutoRefreshBetting;
+            checkBoxBettingAvailableFlag.Checked = _Config.BettingAvailableFlag;
             checkBoxQAutoBettingFlag.Checked = _Config.QAutoBettingFlag;
             numericUpDownQStakeAmount.Value = _Config.QStakeAmount;
             numericUpDownQStartOdds.Value = _Config.QStartOdds;
@@ -1157,11 +1158,6 @@ namespace AutoHorseRace
             textBoxQPBettingCombos.Text = _Config.QPBettingCombos;
             numericUpDownQLowerThreshold.Value = _Config.QLowerThreshold;
             numericUpDownQPLowerThreshold.Value = _Config.QPLowerThreshold;
-            string[] raceTypes = _Config.SysConfig["Horse.RaceType"].Split(",");
-            foreach (string raceType in raceTypes)
-            {
-                comboBoxRaceType.Items.Add(raceType);
-            }
             comboBoxRaceType.SelectedItem = _Config.CurrentRaceTypeDesc;
             comboBoxRaceNo.SelectedItem = _Config.CurrentRaceNo;
             textBoxCurrentRaceTime.Text = _Config.CurrentRaceTime;
@@ -1387,7 +1383,7 @@ namespace AutoHorseRace
             if (_Config != null)
             {
                 //获取数据库配置数据
-                _Config.SysConfig = DBHelper.getSysConfig();
+                //_Config.SysConfig = DBHelper.getSysConfig();
             }
             else
             {
@@ -1570,6 +1566,7 @@ namespace AutoHorseRace
                     _Config.AutoDeletePendingOrder = checkBoxAutoDeletePendingOrder.Checked;
                     _Config.AutoClosePosition = checkBoxAutoClosePosition.Checked;
                     _Config.AutoRefreshBetting = checkBoxAutoRefreshBetting.Checked;
+                    _Config.BettingAvailableFlag = checkBoxBettingAvailableFlag.Checked;
                     _Config.QAutoBettingFlag = checkBoxQAutoBettingFlag.Checked;
                     _Config.QStakeAmount = (int)numericUpDownQStakeAmount.Value;
                     _Config.QStartOdds = (int)numericUpDownQStartOdds.Value;
@@ -2707,14 +2704,6 @@ namespace AutoHorseRace
                         return;
                     }
 
-                    int minOdds = bestQuote.odds;
-                    if (minOdds < ForceBetFloorOdds)
-                    {
-                        _Log.LogInfo($"[强赌][{type}][{comboKey}] EAT 侧最低水折[{minOdds}] < {ForceBetFloorOdds}，跳过。");
-                        return;
-                    }
-                    int forceOdds = minOdds + 1;
-
                     bool isQStake = string.Equals(type, "Q");
                     int configStakeAmount = isQStake ? _Config.QStakeAmount : _Config.QPStakeAmount;
                     if (configStakeAmount <= 0)
@@ -2739,7 +2728,12 @@ namespace AutoHorseRace
                     // 与 AutoBetProcess 正常下赌注的参数口径一致。
                     BetInfo forceBetInfo = new BetInfo(bestQuote)
                     {
-                        odds = forceOdds,
+                        raceDate = _Config.CurrentRaceDate,
+                        raceType = _Config.CurrentRaceType,
+                        raceNo = _Config.CurrentRaceNo,
+                        type = type,
+                        combo = comboKey,
+                        odds = 100,
                         stakeAmount = configStakeAmount,
                         action = "EAT"
                     };
@@ -2752,9 +2746,9 @@ namespace AutoHorseRace
                         combo = comboKey,
                         betPendingAmount = configStakeAmount,
                         totalBetAmount = configStakeAmount,
-                        betOdds = forceOdds
+                        betOdds = 100
                     };
-                    JObject result = ExecuteTrade(pendingInfo, forceBetInfo, "M", "SO");
+                    JObject result = ExecuteTrade(pendingInfo, forceBetInfo, "P", "SO");
 
                     // 与强平/正常下注一致的预占处理口径。
                     if (!IsOrderAccepted(result))
@@ -2772,7 +2766,7 @@ namespace AutoHorseRace
                     }
                     intentId = null; // 预占已交由上面的结果处理接管
 
-                    _Log.LogInfo($"[强赌][{type}][{comboKey}] EAT侧最低水折[{minOdds}] → 下赌注水折[{forceOdds}][本次赌{configStakeAmount}] 结果[{(IsOrderAccepted(result) ? "接受" : (result == null ? "未知" : "拒绝"))}]");
+                    _Log.LogInfo($"[强赌][{type}][{comboKey}][本次赌{configStakeAmount}] 结果[{(IsOrderAccepted(result) ? "接受" : (result == null ? "未知" : "拒绝"))}]");
                 }
                 catch (Exception ex)
                 {
@@ -2944,7 +2938,10 @@ namespace AutoHorseRace
                         // 直接判断列表不为空即可执行
                         if (eatList != null && eatList.Count > 0)
                         {
-                            AutoBetProcess(eatList, Q_BETBetInfos, "Q", comboKey);
+                            if (_Config.BettingAvailableFlag)
+                            {
+                                AutoBetProcess(eatList, Q_BETBetInfos, "Q", comboKey);
+                            }
                             AutoEatProcess(eatList, "Q", comboKey);
                         }
                     });
@@ -3007,7 +3004,10 @@ namespace AutoHorseRace
                         // 直接判断列表不为空即可执行
                         if (eatList != null && eatList.Count > 0)
                         {
-                            AutoBetProcess(eatList, QP_BETBetInfos, "QP", comboKey);
+                            if (_Config.BettingAvailableFlag)
+                            {
+                                AutoBetProcess(eatList, QP_BETBetInfos, "QP", comboKey);
+                            }
                             AutoEatProcess(eatList, "QP", comboKey);
                         }
                     });
@@ -3642,47 +3642,6 @@ namespace AutoHorseRace
                     }
                 }
             }
-            else
-            {
-                if (_Config != null)
-                {
-                    // 🔧 DBHelper.getSysConfig() 是一次数据库查询，同样可能耗时，
-                    // 一并丢进线程池，避免退回静态时间表这个兜底分支时又在 UI 线程卡一次。
-                    _Config.SysConfig = await Task.Run(() => DBHelper.getSysConfig());
-                }
-                string racesTimeStr = _Config.SysConfig.ContainsKey($"Horse.{_Config.CurrentRaceType}.RCsTime") ? _Config.SysConfig[$"Horse.{_Config.CurrentRaceType}.RCsTime"] : "";
-                if (!string.IsNullOrEmpty(racesTimeStr))
-                {
-                    string[] racesTimes = racesTimeStr.Split(',');
-                    comboBoxRaceNo.Items.Clear();
-                    for (int i = 1; i <= racesTimes.Length; i++)
-                    {
-                        comboBoxRaceNo.Items.Add(i.ToString());
-                    }
-                    // 默认选中第一项
-                    if (comboBoxRaceNo.Items.Count > 0)
-                    {
-                        if (comboBoxRaceNo.SelectedItem != null && _Config.CurrentRaceNo != null && string.Equals(comboBoxRaceNo.SelectedItem, _Config.CurrentRaceNo))
-                        {
-                            _Config.CurrentRaceTime = racesTimes[Convert.ToInt32(_Config.CurrentRaceNo) - 1];
-                            textBoxCurrentRaceTime.Text = _Config.CurrentRaceTime;
-                            _Log.LogInfo($"切换赛场为[{_Config.CurrentRaceTypeDesc}][{_Config.CurrentRaceNo}]");
-                        }
-                        else
-                        {
-                            if (_Config.CurrentRaceNo != null)
-                            {
-                                comboBoxRaceNo.SelectedItem = _Config.CurrentRaceNo;
-                            }
-                            else
-                            {
-                                comboBoxRaceNo.SelectedItem = 1;
-                            }
-                            textBoxCurrentRaceTime.Text = _Config.CurrentRaceTime;
-                        }
-                    }
-                }
-            }
         }
         private void comboBoxRaceRound_SelectedIndexChanged(object sender, EventArgs e)
         {
@@ -3709,14 +3668,6 @@ namespace AutoHorseRace
                         }
                     }
                 }
-            }
-            else
-            {
-                string[] racesTimes = _Config.SysConfig[$"Horse.{_Config.CurrentRaceType}.RCsTime"].Split(',');
-                _Config.CurrentRaceTime = racesTimes[Convert.ToInt32(_Config.CurrentRaceNo) - 1];
-                textBoxCurrentRaceTime.Text = _Config.CurrentRaceTime;
-                RefreshAutoBettingInfo();
-                _Log.LogInfo($"切换赛场为[{_Config.CurrentRaceTypeDesc}][{_Config.CurrentRaceNo}]");
             }
         }
         public void UpdateQueryEATBETInfoStatus(string status)
@@ -3777,8 +3728,8 @@ namespace AutoHorseRace
                 // 🔥 冷启动/断线重连保护：在打开自动扫描开关之前，先用数据库里已有的记录把 TradeStateStore 预热一遍，
                 // 避免"进程刚起来、TradeStateStore 还是空的"这段窗口期里，AutoBetProcess 把已经有仓位的组合
                 // 误判成"全新组合"而放行重复下单——这正是当初那个根因 bug 的同类风险，必须堵上。
-                List<EatBetInfo> historyRows = DBHelper.queryBettingInfoList(_EAAccount.UserCode, _Config.CurrentRaceType, _Config.CurrentRaceDate, _Config.CurrentRaceNo);
-                _Config.TradeStateStore.WarmUpFromDatabase(historyRows ?? new List<EatBetInfo>());
+                //List<EatBetInfo> historyRows = DBHelper.queryBettingInfoList(_EAAccount.UserCode, _Config.CurrentRaceType, _Config.CurrentRaceDate, _Config.CurrentRaceNo);
+                //_Config.TradeStateStore.WarmUpFromDatabase(historyRows ?? new List<EatBetInfo>());
                 _Log.LogInfo("扫描已启动");
                 UpdateQueryEATBETInfoStatus("扫描已启动");
             }
@@ -4607,6 +4558,7 @@ namespace AutoHorseRace
             _Config.AutoRefreshBetting = checkBoxAutoRefreshBetting.Checked;
         }
 
+
         private void buttonOpenQBettingSelector_Click(object sender, EventArgs e)
         {
             // 传入当前文本框里已有的内容，以及当前赛事的最大马匹数（比如 14）
@@ -4631,6 +4583,11 @@ namespace AutoHorseRace
                     textBoxQPBettingCombos.Text = selectorForm.SelectedCombosResult;
                 }
             }
+        }
+
+        private void checkBoxBettingAvailableFlag_CheckedChanged(object sender, EventArgs e)
+        {
+            _Config.BettingAvailableFlag = checkBoxBettingAvailableFlag.Checked;
         }
     }
 }

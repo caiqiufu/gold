@@ -1,2 +1,4 @@
 ﻿1.An unhandled exception of type 'System.IO.FileLoadException' occurred in NetMQ.dll 
 解决方案：1)检查是否存在该包, Project->右键,NuGet,Browse, 检查NetMQ是否安装
+2.不能访问数据源
+解决方案：1)云服务器开放端口 2）在云服务器中增加windows 入站规则 

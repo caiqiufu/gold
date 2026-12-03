@@ -22,12 +22,12 @@ namespace AutoHorseRace.Utils
         /// <summary>
         /// 基础连接字符串模板（配置了连接池、超时和生命周期控制）
         /// </summary>
-        public static string connCommConfigStr = "server={0};user id={1};password={2};database=slipper-admin-base;Pooling=true;Max Pool Size=200;Min Pool Size=5;Connection Timeout=10;Default Command Timeout=120;Connection Lifetime=0;";
+        public static string connCommConfigStr = "server={0};user id={1};password={2};database=;Pooling=true;Max Pool Size=200;Min Pool Size=5;Connection Timeout=10;Default Command Timeout=120;Connection Lifetime=0;";
 
         /// <summary>
         /// 常规数据库连接字符串
         /// </summary>
-        public static string connStr = "server=127.0.0.1;user id=unieap;password=unieap;database=slipper-admin-base;Pooling=true;Max Pool Size=100;Min Pool Size=5;Connection Lifetime=1800;";
+        public static string connStr = "server=127.0.0.1;user id=;password=;database=;Pooling=true;Max Pool Size=100;Min Pool Size=5;Connection Lifetime=1800;";
 
         /// <summary>
         /// EA 数据库连接字符串
@@ -44,7 +44,7 @@ namespace AutoHorseRace.Utils
                 address = connAddress;
             }
             StringBuilder connStrSb = new StringBuilder();
-            connStrSb.AppendFormat(connCommConfigStr, address, "unieap", "unieap");
+            connStrSb.AppendFormat(connCommConfigStr, address, "", "");
             connStr = connStrSb.ToString();
         }
 
@@ -58,7 +58,7 @@ namespace AutoHorseRace.Utils
                 address = connEAInfoAddress;
             }
             StringBuilder connStrSb = new StringBuilder();
-            connStrSb.AppendFormat(connCommConfigStr, address, "unieap", "unieap");
+            connStrSb.AppendFormat(connCommConfigStr, address, "", "");
             eaConnStr = connStrSb.ToString();
         }
 

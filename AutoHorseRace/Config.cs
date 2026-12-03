@@ -117,6 +117,11 @@ namespace AutoHorseRace
         /// Q 自动下注标志,默认false,表示不自动下注
         /// </summary>
         public bool QAutoBettingFlag = false;
+
+        /// <summary>
+        /// 是否可以下赌注
+        /// </summary>
+        public bool BettingAvailableFlag = false;
         /// <summary>
         /// Q下注金额,默认10,表示每次下注10元
         /// </summary>

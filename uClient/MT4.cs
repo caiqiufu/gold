@@ -670,10 +670,10 @@ namespace uClient.Comm
                 _Log.LogInfo(ex.Message);
             }
             // 修复：根据持仓方向正确输出平仓日志，避免误显示为买多
-            string actionName = _IsAutoOperationFlag ? "自动平多" : "手动平多";
+            string actionName = _IsAutoOperationFlag ? "自动买平" : "手动买平";
             if (order.Type == Op.Sell)
             {
-                actionName = _IsAutoOperationFlag ? "自动平空" : "手动平空";
+                actionName = _IsAutoOperationFlag ? "自动卖平" : "手动卖平";
             }
 
             if (_IsAutoOperationFlag && _DSQuote != null && _DSQuote.BidDiff != null && _DSQuote.BidDiff.Count > 0)
@@ -810,6 +810,11 @@ namespace uClient.Comm
                         {
                             if (order.Type == Op.Buy)
                             {
+                                if (_IsAutoOperationFlag && !TradeUtils.IsCloseOrderTime(3, DateTime.Now, order.OpenTime.AddHours(_Account.TradePara.Timezone)))
+                                {
+                                    _Log.LogInfo("[AUTO_TIME_GUARD][BLOCK] MIN_HOLD ticket=" + order.Ticket);
+                                    continue;
+                                }
                                 CloseOrder(order, _IsAutoOperationFlag, out _SendTime);
                                 mexecutedFlag = true;
                             }
@@ -825,6 +830,11 @@ namespace uClient.Comm
                         {
                             if (order.Type == Op.Sell)
                             {
+                                if (_IsAutoOperationFlag && !TradeUtils.IsCloseOrderTime(3, DateTime.Now, order.OpenTime.AddHours(_Account.TradePara.Timezone)))
+                                {
+                                    _Log.LogInfo("[AUTO_TIME_GUARD][BLOCK] MIN_HOLD ticket=" + order.Ticket);
+                                    continue;
+                                }
                                 CloseOrder(order, _IsAutoOperationFlag, out _SendTime);
                                 mexecutedFlag = true;
                             }
@@ -837,17 +847,27 @@ namespace uClient.Comm
             }
             return mexecutedFlag;
         }
+        // 每个线程使用独立的随机数生成器，避免多线程共享 Random。
+        private static int _closeDelaySeed = Environment.TickCount;
+        private static readonly ThreadLocal<Random> _closeDelayRandom =
+            new ThreadLocal<Random>(() => new Random(Interlocked.Increment(ref _closeDelaySeed)));
+
+        private static int GetRandomCloseDelayMs()
+        {
+            return _closeDelayRandom.Value.Next(1000, 3001);
+        }
+
         public bool AutoTradeTransaction4(int tradeType, double lots, bool _IsAutoOperationFlag, out DateTime _SendTime)
         {
             bool mexecutedFlag = false;
             _SendTime = DateTime.Now;
             decimal tblots = _Broker.TradePara.BuyLots;
-            if (tblots >= 1)
+            if (tblots >= 0.1m)
             {
                 tblots = Math.Round(tblots * (decimal)lots, 2);
             }
             decimal tslots = _Broker.TradePara.SellLots;
-            if (tslots >= 1)
+            if (tslots >= 0.1m)
             {
                 tslots = Math.Round(tslots * (decimal)lots, 2);
             }
@@ -865,34 +885,36 @@ namespace uClient.Comm
                     break;
                 case 3:
                 case 7:
-                    //自动平仓
-                    TradingAPI.MT4Server.Order[] orders1 = myGetPosition();
-                    if (orders1 != null && orders1.Length > 0)
-                    {
-                        foreach (var order in orders1)
-                        {
-                            if (order.Type == Op.Buy)
-                            {
-                                CloseOrder(order, (double)tblots, _IsAutoOperationFlag, out _SendTime);
-                                mexecutedFlag = true;
-                            }
-                        }
-                    }
-                    break;
                 case 4:
                 case 8:
-                    //自动平仓
-                    TradingAPI.MT4Server.Order[] orders2 = myGetPosition();
-                    if (orders2 != null && orders2.Length > 0)
+                    // 第一条匹配持仓立即提交，后续每条提交前随机等待1-3秒。
+                    // OrderCloseAsync是异步提交，等待不等于成交确认。
+                    Op targetType = (tradeType == 3 || tradeType == 7) ? Op.Buy : Op.Sell;
+                    double closeLots = targetType == Op.Buy ? (double)tblots : (double)tslots;
+                    TradingAPI.MT4Server.Order[] orders = myGetPosition();
+                    if (orders == null || orders.Length == 0)
+                        break;
+
+                    var matchingOrders = new List<TradingAPI.MT4Server.Order>();
+                    foreach (var order in orders)
                     {
-                        foreach (var order in orders2)
+                        if (order != null && order.Type == targetType)
+                            matchingOrders.Add(order);
+                    }
+
+                    for (int i = 0; i < matchingOrders.Count; i++)
+                    {
+                        if (i > 0)
                         {
-                            if (order.Type == Op.Sell)
-                            {
-                                CloseOrder(order, (double)tslots, _IsAutoOperationFlag, out _SendTime);
-                                mexecutedFlag = true;
-                            }
+                            int delayMs = GetRandomCloseDelayMs();
+                            _Log.LogInfo(string.Format(
+                                "[MT4][CLOSE_DELAY] account={0} direction={1} next={2}/{3} ticket={4} delay_ms={5}",
+                                _Account.UserCode, targetType, i + 1, matchingOrders.Count,
+                                matchingOrders[i].Ticket, delayMs));
+                            Thread.Sleep(delayMs);
                         }
+                        CloseOrder(matchingOrders[i], closeLots, _IsAutoOperationFlag, out _SendTime);
+                        mexecutedFlag = true; // 表示已尝试提交，不代表成交成功
                     }
                     break;
                 default:
@@ -1174,7 +1196,7 @@ namespace uClient.Comm
                         var info = _QC.GetSymbolInfo(symbol);
                         _QuoteData = new QuotePanelData(symbol, (double)info.Point);
                         //增加白银数据
-                        if (!string.IsNullOrEmpty(_GOLD) && ss.Contains("," + _GOLD + ","))
+                        /*if (!string.IsNullOrEmpty(_GOLD) && ss.Contains("," + _GOLD + ","))
                         {
                             _QC.Subscribe(_GOLD);
                             _Log.LogInfo("订阅GOLD:" + _GOLD);
@@ -1183,7 +1205,7 @@ namespace uClient.Comm
                         {
                             _QC.Subscribe(_SILVER);
                             _Log.LogInfo("订阅SILVER:" + _SILVER);
-                        }
+                        }*/
                     }
                     else
                     {

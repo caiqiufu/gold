@@ -84,6 +84,11 @@ namespace uClient.Comm
         /// 事件单
         /// </summary>
         public bool EventFlag { set; get; }
+
+        /// <summary>
+        /// 反转开单
+        /// </summary>
+        public bool ReverseFlag { set; get; }
         /// <summary>
         /// 事件策略配置参数
         /// 时间间隔(s),跳次大小,跳次总数,正跳次数:3,3,10,6

@@ -166,7 +166,7 @@ namespace uClient
             checkboxTimezone.Text = _TradePara.Timezone.ToString();
             if (string.IsNullOrEmpty(_TradePara.EventConfig))
             {
-                _TradePara.EventConfig = "3,5,3,3";
+                _TradePara.EventConfig = "5,3,15,10";
             }
             textBox_eventConfig.Text = _TradePara.EventConfig;
 
@@ -175,6 +175,7 @@ namespace uClient
             comboBoxLockPoint.SelectedItem = Convert.ToInt32(_TradePara.AutoLockPoint).ToString();
             checkBox_QuotaCheck.Checked = _TradePara.QuotaCheckFlag;
             checkBox_Event.Checked = _TradePara.EventFlag;
+            checkBox_Reverse.Checked = _TradePara.ReverseFlag;
             if (!string.IsNullOrEmpty(_TradePara.AutoLockForm))
             {
                 comboBox_AutoLockForm.SelectedItem = _TradePara.AutoLockForm;
@@ -239,6 +240,7 @@ namespace uClient
             checkBoxIndLock.Checked = _TradePara.IndLockFlag;
             checkBox_QuotaCheck.Checked = _TradePara.QuotaCheckFlag;
             checkBox_Event.Checked = _TradePara.EventFlag;
+            checkBox_Reverse.Checked = _TradePara.ReverseFlag;
 
             //选择交易商后平台设置
             comboBoxCloseTimeDuration.SelectedItem = _TradePara.AutoCloseTimeDuration;
@@ -405,24 +407,39 @@ namespace uClient
         public void InitEventConfig()
         {
             _logger.Info("初始化事件策略参数开始");
-            //初始化事件参数
-            if (_TradePara != null && !string.IsNullOrEmpty(_TradePara.EventConfig) && _TradePara.EventConfig.Contains(","))
+            lock (_eventTradeLock)
             {
-                string[] split = _TradePara.EventConfig.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                if (split.Length == 4)
+                int duration = 5, jump = 3, total = 15, positive = 10;
+                string raw = _TradePara == null ? null : _TradePara.EventConfig;
+                string[] parts = (raw ?? string.Empty).Split(',');
+                int d, j, t, p;
+                if (parts.Length == 4 &&
+                    int.TryParse(parts[0], out d) && int.TryParse(parts[1], out j) &&
+                    int.TryParse(parts[2], out t) && int.TryParse(parts[3], out p) &&
+                    d > 0 && d <= int.MaxValue / 1000 && j > 0 &&
+                    t > 0 && t < int.MaxValue && p > t / 2.0 && p <= t)
                 {
-                    _StrategyConfig.dataTimeDuration = Convert.ToInt32(split[0]);
-                    _StrategyConfig.dataPriceDiffSize = Convert.ToInt32(split[1]);
-                    _StrategyConfig.dataPriceDiffTotalCount = Convert.ToInt32(split[2]);
-                    _StrategyConfig.dataPricePositiveCount = Convert.ToInt32(split[3]);
+                    duration = d; jump = j; total = t; positive = p;
                 }
                 else
                 {
-                    _StrategyConfig.dataTimeDuration = 10;
-                    _StrategyConfig.dataPriceDiffSize = 3;
-                    _StrategyConfig.dataPriceDiffTotalCount = 5;
-                    _StrategyConfig.dataPricePositiveCount = 4;
+                    _logger.Warn("事件策略配置无效或为空，使用默认配置5,3,15,10");
                 }
+                _StrategyConfig.dataTimeDuration = duration;
+                _StrategyConfig.dataPriceDiffSize = jump;
+                _StrategyConfig.dataPriceDiffTotalCount = total;
+                _StrategyConfig.dataPricePositiveCount = positive;
+
+                // 原报价面板采用0.1价格单位，沿用该跳价尺度。
+                _tickMomentum.Configure(duration * 1000, jump * 0.1,
+                    total, (double)positive / total);
+                ResetEventMomentum();
+                _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "[EVENT_CONFIG] WindowMs={0} MinJump={1:F2} MinTickCount={2} MinDirectionRatio={3:P2} MinNetChange={4:F2} MinMomentumRatio={5:P2} MaxSpread={6:F2}",
+                    _tickMomentum.WindowMs, _tickMomentum.MinJump,
+                    _tickMomentum.MinTickCount, _tickMomentum.MinDirectionRatio,
+                    _tickMomentum.MinNetChange, _tickMomentum.MinMomentumRatio,
+                    _tickMomentum.MaxSpread));
             }
             _logger.Info("初始化事件策略参数完成");
         }
@@ -562,6 +579,10 @@ namespace uClient
                     //保存该配置信息后需要调用InitEventConfig 把参数解析到变量中
                     _TradePara.EventConfig = textBox_eventConfig.Text;
                     InitEventConfig();
+                    _TradePara.EventConfig = string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3}",
+                        _StrategyConfig.dataTimeDuration, _StrategyConfig.dataPriceDiffSize,
+                        _StrategyConfig.dataPriceDiffTotalCount, _StrategyConfig.dataPricePositiveCount);
+                    textBox_eventConfig.Text = _TradePara.EventConfig;
 
                     //交易商锁单设置
                     _TradePara.AutoLockTimeDuration = Convert.ToInt32(string.IsNullOrEmpty(comboBoxAutoLockTime.Text) ? "1" : comboBoxAutoLockTime.Text);
@@ -572,6 +593,7 @@ namespace uClient
                     _TradePara.QuotaCheckFlag = checkBox_QuotaCheck.Checked;
                     _TradePara.EventFlag = checkBox_Event.Checked;
                     _TradePara.OnlyCloseFlag = false; //默认都是开平仓
+                    _TradePara.ReverseFlag = checkBox_Reverse.Checked;
                     //交易商配置信息覆盖平台配置信息
                     _Broker.DefaultSymbol = comboBox_Symbol.Text;
                     _Broker.DefaultAccountType = comboBox_AccType.Text;
@@ -1245,6 +1267,9 @@ namespace uClient
 
         public void UpdateBrokerAndDSPriceDiff()
         {
+            if (_TradePara == null || !_TradePara.QuotaCheckFlag)
+                return;
+
             double dsPrice = _DSQuote.Bid;
             double brokerPrice = 0;
             switch (_Platform.PlatformNo)
@@ -1282,6 +1307,7 @@ namespace uClient
                 // 本方法由 MarketQuote 中的 Task.Run 并发调用，Queue<T> 非线程安全，需加锁。
                 lock (_BrokerAndDSPriceDiffList)
                 {
+                    if (!_TradePara.QuotaCheckFlag) return;
                     if (_BrokerAndDSPriceDiffList.Count > 0)
                     {
                         // 使用 LINQ 获取最新放入的数据
@@ -1316,6 +1342,9 @@ namespace uClient
         /// </summary>
         public void BrokerPriceBlockAlarm()
         {
+            if (_TradePara == null || !_TradePara.QuotaCheckFlag)
+                return;
+
             double dsPrice = _DSQuote.Bid;
             double brokerPrice = 0;
             switch (_Platform.PlatformNo)
@@ -1381,6 +1410,9 @@ namespace uClient
                 }
                 if (string.Equals(_BrokerAndDSPriceDiffType, "1") || string.Equals(_BrokerAndDSPriceDiffType, "-1"))
                 {
+                    if (!_TradePara.QuotaCheckFlag)
+                        return;
+
                     string message = "价格差异:平均偏差[" + avgPrice + "]当前偏差[" + currDiff + "]设置值[" + _TradePara.QuotaCheckValue + "]";
                     _Log.LogTradeRecord("", message);
                     _Log.LogInfo(message);
@@ -1566,18 +1598,123 @@ namespace uClient
         public bool isExecuting = false;
         /// <summary>
         /// V20261026_MARKETQUOTE_LOOP_GUARD：
-        /// isExecuting 的"检查+置位"原子锁。MarketQuote（数据源线程）与 BroberQuote（平台行情线程）
-        /// 两条线程都会走同一段跳次分析/下单逻辑，原来 `!isExecuting` 判断和 `isExecuting = true`
-        /// 之间没有加锁，两条线程可能同时进入，重复下单。
+        /// isExecuting 的"检查+置位"原子锁。保留现有执行保护；
+        /// 事件行情分析入口仅为 MarketQuote。
         /// </summary>
         private readonly object _executingLock = new object();
         /// <summary>
-        /// 事件跳次列表 _DSQuote.BidDiffForEventTrade 的读写锁。
-        /// 该 List 同时被 MarketQuote（写入 + 遍历 + Clear）和 BroberQuote（遍历 + Clear）访问，
-        /// 一边 foreach 一边被另一线程修改会抛 InvalidOperationException
-        /// （Collection was modified），这是 MarketQuote 循环异常退出的主要原因之一。
+        /// Tick动量策略及结果的读写锁。
+        /// MarketQuote 是唯一行情输入入口。
         /// </summary>
         private readonly object _eventTradeLock = new object();
+        private readonly TickMomentumStrategy _tickMomentum = new TickMomentumStrategy
+        {
+            WindowMs = 5000,
+            MinTickCount = 15,
+            MinJump = 0.30,
+            MinDirectionRatio = 10.0 / 15.0,
+            MinNetChange = 0.80,
+            MinMomentumRatio = 0.60,
+            MaxSpread = 0.30
+        };
+        private TickMomentumStrategy.MomentumResult _eventMomentum;
+        private long _lastMomentumSignal;
+        private string _momentumSymbol;
+        private void ResetEventMomentum()
+        {
+            lock (_eventTradeLock)
+            {
+                _tickMomentum.Reset();
+                _eventMomentum = null;
+                _momentumSymbol = null;
+                _lastMomentumSignal = 0;
+            }
+        }
+
+        // V20261127_AUTO_TIME_GUARD: all automatic SDK submissions share this gate.
+        // Scope: this TradeForm instance; manual orders are not blocked.
+        private readonly object _autoTimeGate = new object();
+        private bool _autoSubmissionInProgress;
+        private DateTime _lastAutoOpenUtc = DateTime.MinValue;
+        private DateTime _lastAutoCloseUtc = DateTime.MinValue;
+        private DateTime _lastAutoGuardLogUtc = DateTime.MinValue;
+        private const int MinimumAutoHoldMinutes = 3;
+        private const int MinimumAutoReentryMinutes = 3;
+
+        private int AutoGuardMinutes(int minimum)
+        {
+            return Math.Max(minimum, TradeUtils.GetCloseTimeDuration(_TradePara.AutoCloseTimeDuration));
+        }
+
+        private void RecordAutoTiming(bool isOpen)
+        {
+            lock (_autoTimeGate)
+            {
+                DateTime now = DateTime.UtcNow;
+                if (isOpen) _lastAutoOpenUtc = now;
+                else
+                {
+                    _lastAutoCloseUtc = now;
+                    _CloseOrderTime = now.ToLocalTime();
+                }
+            }
+        }
+
+        private bool SubmitTimedAutoTrade(int tradeType, bool isAuto, out DateTime sendTime)
+        {
+            sendTime = DateTime.Now;
+            if (tradeType < 1 || tradeType > 4) return false;
+            bool isOpen = tradeType <= 2;
+            string blocked = null;
+            lock (_autoTimeGate)
+            {
+                DateTime now = DateTime.UtcNow;
+                DateTime last = isOpen ? _lastAutoCloseUtc : _lastAutoOpenUtc;
+                int minutes = AutoGuardMinutes(isOpen ? MinimumAutoReentryMinutes : MinimumAutoHoldMinutes);
+                double remaining = last == DateTime.MinValue ? 0 : minutes * 60.0 - (now - last).TotalSeconds;
+                if (_autoSubmissionInProgress) blocked = "SUBMISSION_IN_PROGRESS";
+                else if (remaining > 0)
+                    blocked = (isOpen ? "REENTRY_COOLDOWN" : "MIN_HOLD") + " remaining_seconds=" + Math.Ceiling(remaining);
+                if (blocked != null)
+                {
+                    if ((now - _lastAutoGuardLogUtc).TotalSeconds >= 5)
+                    {
+                        _lastAutoGuardLogUtc = now;
+                        _Log.LogInfo("[AUTO_TIME_GUARD][BLOCK] type=" + tradeType + " " + blocked);
+                    }
+                    return false;
+                }
+                _autoSubmissionInProgress = true;
+            }
+            bool submitted = false;
+            bool uncertain = false;
+            try
+            {
+                // Never hold the timing lock during an SDK call: callbacks may arrive synchronously.
+                switch (_Platform.PlatformNo)
+                {
+                    case (int)Comm.Enum.Platform.MF4: submitted = _MF4.AutoTradeTransaction2(tradeType, isAuto, out sendTime); break;
+                    case (int)Comm.Enum.Platform.MT4: submitted = _MT4.AutoTradeTransaction2(tradeType, isAuto, out sendTime); break;
+                    case (int)Comm.Enum.Platform.V4: submitted = _V4.AutoTradeTransaction2(tradeType, isAuto, out sendTime); break;
+                    case (int)Comm.Enum.Platform.MT5: submitted = _MT5.AutoTradeTransaction2(tradeType, isAuto, out sendTime); break;
+                }
+                return submitted;
+            }
+            catch
+            {
+                // Submission outcome may be unknown; conservatively start the cooldown.
+                uncertain = true;
+                throw;
+            }
+            finally
+            {
+                lock (_autoTimeGate)
+                {
+                    if (submitted || uncertain) RecordAutoTiming(isOpen);
+                    _autoSubmissionInProgress = false;
+                }
+            }
+        }
 
         private bool TryBeginExecuting()
         {
@@ -1602,7 +1739,6 @@ namespace uClient
         /// <summary>
         /// 交易订单是否执行完成，包括发送和接收订单消息
         /// </summary>
-        public bool isOrderCompleted = true;
         /// <summary>
         /// 订单创建类型,H:主动创建的订单，C:锁仓创建的订单
         /// </summary>
@@ -1641,7 +1777,7 @@ namespace uClient
         ///   1. 每条行情的处理单独 try/catch，异常只记日志、丢弃该条行情，循环继续；
         ///   2. isExecuting 由 TryBeginExecuting/EndExecuting 原子置位，并在 finally 中复位；
         ///   3. 报文先校验字段数并用 TryParse 解析，坏报文直接跳过；
-        ///   4. 跳次列表的写入/分析/清空统一在 _eventTradeLock 下进行；
+        ///   4. Tick动量计算和信号消费统一在 _eventTradeLock 下进行；
         ///   5. 用带超时的 TryReceiveFrameString，使 CancelAsync 能真正结束循环；
         ///      只有套接字已被关闭/终止这类不可恢复异常才退出循环，并记录日志。
         /// </summary>
@@ -1650,6 +1786,7 @@ namespace uClient
             string PreReceiveMsg = "";
             string endpoint = _dsEndpoint;
 
+            ResetEventMomentum();
             _dsWorkerStopped.Reset();
             _Log.LogInfo("[行情循环] 数据源行情循环启动，Endpoint=" + endpoint);
 
@@ -1735,12 +1872,22 @@ namespace uClient
                             continue;
                         }
 
+                        if (bid <= 0 || ask < bid || double.IsNaN(bid) || double.IsNaN(ask) ||
+                            double.IsInfinity(bid) || double.IsInfinity(ask)) continue;
                         _DSQuote.NewQuoute(split[0], bid, ask);
-                        if (_TradePara.EventFlag)
+                        bool eventMode = _TradePara.EventFlag;
+                        bool momentumReady = false;
+                        if (eventMode)
                         {
                             lock (_eventTradeLock)
                             {
-                                _DSQuote.NewQuoteForEventTrade(bid, _StrategyConfig.dataTimeDuration, _StrategyConfig.dataPriceDiffSize, _StrategyConfig.dataPriceDiffTotalCount);
+                                if (!string.Equals(_momentumSymbol, split[0], StringComparison.Ordinal))
+                                {
+                                    ResetEventMomentum();
+                                    _momentumSymbol = split[0];
+                                }
+                                _eventMomentum = _tickMomentum.OnTick(bid, ask);
+                                momentumReady = _eventMomentum.Signal != 0;
                             }
                         }
                         //买多单，使用报价是Quote.Ask
@@ -1748,54 +1895,46 @@ namespace uClient
                         //买多平仓单，使用报价是Quote.Bid
                         //卖空平仓单，使用报价是Quote.A
                         //自动交易已启动并且上次执行已完成
-                        if (_DSQuote.ValueChanged && _EnableAutoTrade &&
+                        if ((eventMode ? momentumReady : _DSQuote.ValueChanged) && _EnableAutoTrade &&
                             (chkBuyOpen.Checked || chkSellOpen.Checked || chkBuyClose.Checked || chkSellClose.Checked) &&
                             TryBeginExecuting())
                         {
                             try
                             {
                                 int tradeType = -1;
+                                bool reverse = _TradePara.ReverseFlag;
+                                bool independent = !checkBox_AutoLock.Checked && checkBoxIndLock.Checked;
                                 //非事件策略
-                                if (!_TradePara.EventFlag)
+                                if (!eventMode)
                                 {
                                     //自动买多开仓
-                                    if (chkBuyOpen.Checked && (_DSQuote.BidDiff[0] >= (double)_TradePara.BuyOpen))
+                                    if (IsTradeTypeAllowed(ActualTradeType(1, reverse, independent)) && (_DSQuote.BidDiff[0] >= (double)_TradePara.BuyOpen))
                                     {
                                         tradeType = 1;
                                     }
                                     //自动卖空开仓
-                                    if (chkSellOpen.Checked && (_DSQuote.BidDiff[0] <= (double)(-_TradePara.SellOpen)))
+                                    if (IsTradeTypeAllowed(ActualTradeType(2, reverse, independent)) && (_DSQuote.BidDiff[0] <= (double)(-_TradePara.SellOpen)))
                                     {
                                         tradeType = 2;
                                     }
                                     //自动平仓
-                                    if (chkBuyClose.Checked && _DSQuote.BidDiff[0] <= (double)-_TradePara.BuyClose)
+                                    if (IsTradeTypeAllowed(ActualTradeType(3, reverse, independent)) && _DSQuote.BidDiff[0] <= (double)-_TradePara.BuyClose)
                                     {
                                         // buy close
                                         tradeType = 3;
                                     }
-                                    if (chkSellClose.Checked && _DSQuote.BidDiff[0] >= (double)_TradePara.SellClose)
+                                    if (IsTradeTypeAllowed(ActualTradeType(4, reverse, independent)) && _DSQuote.BidDiff[0] >= (double)_TradePara.SellClose)
                                     {
                                         //sell close
                                         tradeType = 4;
                                     }
                                 }
-                                //事件交易策略
-                                if (_TradePara.EventFlag)
-                                {
-                                    lock (_eventTradeLock)
-                                    {
-                                        tradeType = EventAnalysis();
-                                        if (tradeType > 0 && _DSQuote.BidDiffForEventTrade != null)
-                                        {
-                                            string PriceDiffList = string.Join(",", _DSQuote.BidDiffForEventTrade);
-                                            _DSQuote.BidDiffForEventTrade.Clear();
-                                            //_Log.LogInfo("事件单[tradeType=" + tradeType + "][" + PriceDiffList + "](1:BUY,2:SELL,3:CLOSE_BUY,4:CLOSE_SELL)");
-                                        }
-                                    }
-                                }
+                                // 事件模式只接受当前市场Tick的动量信号。
+                                if (eventMode)
+                                    tradeType = EventAnalysis(reverse, independent);
+
                                 //平台价格差
-                                if (_TradePara.QuotaCheckFlag)
+                                if (!eventMode && _TradePara.QuotaCheckFlag)
                                 {
                                     if (string.Equals(_BrokerAndDSPriceDiffType, "1"))
                                     {
@@ -1809,11 +1948,15 @@ namespace uClient
 
                                 //跳次分析完成，执行订单逻辑
                                 //上次订单已执行完成（订单返回更新状态后才算订单执行完成）
-                                //if (isOrderCompleted && tradeType != -1 && (DateTime.Now- priceCount).TotalSeconds >= 5 && TradeUtils.isTradeTime())
-                                if (isOrderCompleted && tradeType != -1)
+                                if (tradeType != -1 && _EnableAutoTrade && eventMode == _TradePara.EventFlag &&
+                                    reverse == _TradePara.ReverseFlag &&
+                                    IsTradeTypeAllowed(ActualTradeType(tradeType, reverse, independent)))
                                 {
                                     //执行自动交易订单时，暂时取消自动交易功能，待订单完成后再回复自动交易                       
-                                    isOrderCompleted = false;
+                                    int originalTradeType = tradeType;
+                                    int actualTradeType = ActualTradeType(tradeType, reverse, independent);
+                                    tradeType = ReverseTradeType(tradeType, reverse);
+                                    _Log.LogInfo("[REVERSE_TRADE] original=" + originalTradeType + " actual=" + actualTradeType + " reverse=" + reverse);
                                     _IsAutoOperationFlag = true;
                                     _BrokerAndDSPriceDiffType = "0";
                                     //自动交易已启动，并且在锁仓情况下执行
@@ -1826,30 +1969,28 @@ namespace uClient
                                         {
                                             case (int)Comm.Enum.Platform.MF4:
                                                 _MF4._OrderCreateType = _OrderCreateType;
-                                                executedFlag = _MF4.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
+                                                executedFlag = SubmitTimedAutoTrade(tradeType, _IsAutoOperationFlag, out _SendTime);
                                                 break;
                                             case (int)Comm.Enum.Platform.MT4:
                                                 _MT4._OrderCreateType = _OrderCreateType;
-                                                executedFlag = _MT4.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
+                                                executedFlag = SubmitTimedAutoTrade(tradeType, _IsAutoOperationFlag, out _SendTime);
                                                 break;
                                             case (int)Comm.Enum.Platform.V4:
                                                 _V4._OrderCreateType = _OrderCreateType;
-                                                executedFlag = _V4.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
+                                                executedFlag = SubmitTimedAutoTrade(tradeType, _IsAutoOperationFlag, out _SendTime);
                                                 break;
                                             case (int)Comm.Enum.Platform.MT5:
                                                 _MT5._OrderCreateType = _OrderCreateType;
-                                                executedFlag = _MT5.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
+                                                executedFlag = SubmitTimedAutoTrade(tradeType, _IsAutoOperationFlag, out _SendTime);
                                                 break;
                                         }
                                         //发送订单完成后，停止自动交易，待订单更新后修改自动交易标识
                                         if (executedFlag)
                                         {
-                                            isOrderCompleted = true;
                                             _Log.LogInfo("执行自动订单完成");
                                         }
                                         else
                                         {
-                                            isOrderCompleted = true;
                                             _Log.LogInfo("无自动订单生成");
                                         }
                                     }
@@ -1895,14 +2036,12 @@ namespace uClient
                                         //发送订单完成后，停止自动交易，待订单更新后修改自动交易标识
                                         if (!executedFlag)
                                         {
-                                            isOrderCompleted = true;
                                             _Log.LogInfo("无独立锁单生成");
                                         }
                                     }
                                     else
                                     {
                                         _Log.LogInfo("未选择消息锁单或独立锁单，不执行自动订单操作");
-                                        isOrderCompleted = true;
                                     }
                                     //取消勾选，不用停止自动交易
                                     CancelCheck();
@@ -1913,7 +2052,7 @@ namespace uClient
                                 // 第一个达到阈值的跳次（如 -6）就会取消全部勾选，导致后续跳次凑齐
                                 // （如 [-5,-6] 满足 2,5,2,2）时勾选已被清空、总开关进不去，事件单永远无法触发。
                                 // 因此事件模式下不再调用。
-                                if (!_TradePara.EventFlag)
+                                if (!eventMode)
                                 {
                                     CancelCheckForSelected();
                                 }
@@ -1921,7 +2060,6 @@ namespace uClient
                             catch (Exception ex)
                             {
                                 // 下单过程异常：恢复订单完成标记，避免后续永远不再下单。
-                                isOrderCompleted = true;
                                 _logger.Error("[行情循环] 跳次分析/下单异常: " + ex.Message + "  " + ex.StackTrace);
                                 _Log.LogInfo("[行情循环] 跳次分析/下单异常: " + ex.Message);
                             }
@@ -1932,17 +2070,21 @@ namespace uClient
                         }
                         if (_TradePara.EventFlag)
                         {
-                            if (_DSQuote._EventValuehanged)
+                            if (_DSQuote.ValueChanged)
                             {
                                 OutputDiffList();
-                                Task.Run(() =>
+                                if (_TradePara.QuotaCheckFlag)
                                 {
-                                    if ((_MT4 != null && _MT4.isConnect()) || (_MT5 != null && _MT5.isConnect()))
+                                    Task.Run(() =>
                                     {
-                                        UpdateBrokerAndDSPriceDiff();
-                                        BrokerPriceBlockAlarm();
-                                    }
-                                });
+                                        if (_TradePara != null && _TradePara.QuotaCheckFlag &&
+                                            ((_MT4 != null && _MT4.isConnect()) || (_MT5 != null && _MT5.isConnect())))
+                                        {
+                                            UpdateBrokerAndDSPriceDiff();
+                                            BrokerPriceBlockAlarm();
+                                        }
+                                    });
+                                }
                             }
                         }
                         else
@@ -1950,14 +2092,18 @@ namespace uClient
                             if (_DSQuote.ValueChanged)
                             {
                                 OutputDiffList();
-                                Task.Run(() =>
+                                if (_TradePara.QuotaCheckFlag)
                                 {
-                                    if ((_MT4 != null && _MT4.isConnect()) || (_MT5 != null && _MT5.isConnect()))
+                                    Task.Run(() =>
                                     {
-                                        UpdateBrokerAndDSPriceDiff();
-                                        BrokerPriceBlockAlarm();
-                                    }
-                                });
+                                        if (_TradePara != null && _TradePara.QuotaCheckFlag &&
+                                            ((_MT4 != null && _MT4.isConnect()) || (_MT5 != null && _MT5.isConnect())))
+                                        {
+                                            UpdateBrokerAndDSPriceDiff();
+                                            BrokerPriceBlockAlarm();
+                                        }
+                                    });
+                                }
                             }
                         }
                         UpdateDSQuote();
@@ -2012,62 +2158,133 @@ namespace uClient
         /// 返回TradeType
         /// </summary>
         /// <returns></returns>
+        // 独立结构化统计日志；不参与交易判断，不使用全局自动标识关联成交。
+        private void WriteMomentumStat(object data)
+        {
+            try { _logger.Info("[TICK_MOMENTUM_STAT] " + JsonConvert.SerializeObject(data)); }
+            catch (Exception) { /* 统计失败不得改变交易执行 */ }
+        }
+
+        private void RecordOpenStat(string platform, string side, object ticket,
+            object price, object lots, string status)
+        {
+            WriteMomentumStat(new
+            {
+                event_type = "OPEN_REPORT",
+                utc = DateTime.UtcNow.ToString("O"),
+                platform,
+                account = _Account == null ? null : _Account.UserCode,
+                symbol = _TradeSymbol,
+                side,
+                ticket,
+                reported_open_price = price,
+                lots,
+                status,
+                signal_id = (string)null,
+                correlation = "UNLINKED",
+                auto_flag_hint = _IsAutoOperationFlag
+            });
+        }
+
+        private static int ReverseTradeType(int type, bool reverse)
+        {
+            if (!reverse) return type;
+            switch (type)
+            {
+                case 1: return 2;
+                case 2: return 1;
+                case 3: return 4;
+                case 4: return 3;
+                default: return type;
+            }
+        }
+
+        private static int ActualTradeType(int type, bool reverse, bool independent)
+        {
+            // 独立锁单原有对冲映射保留，Reverse 再反转一次实际方向。
+            return ReverseTradeType(type, reverse ^ independent);
+        }
+
+        private bool IsTradeTypeAllowed(int type)
+        {
+            switch (type)
+            {
+                case 1: return chkBuyOpen.Checked;
+                case 2: return chkSellOpen.Checked;
+                case 3: return chkBuyClose.Checked;
+                case 4: return chkSellClose.Checked;
+                default: return false;
+            }
+        }
+
         public int EventAnalysis()
         {
-            int tradeType = -1;
-            // V20261026_MARKETQUOTE_LOOP_GUARD：遍历快照副本，原列表可能正被另一线程修改。
-            List<double> priceDiffList;
+            return EventAnalysis(_TradePara.ReverseFlag,
+                !checkBox_AutoLock.Checked && checkBoxIndLock.Checked);
+        }
+
+        private int EventAnalysis(bool reverse, bool independent)
+        {
             lock (_eventTradeLock)
             {
-                priceDiffList = _DSQuote.BidDiffForEventTrade == null
-                    ? new List<double>()
-                    : new List<double>(_DSQuote.BidDiffForEventTrade);
-            }
-            if (priceDiffList.Count >= _StrategyConfig.dataPriceDiffTotalCount)
-            {
-                int dataPricePositive = 0;
-                int dataPriceNegative = 0;
-                foreach (double priceDiff in priceDiffList)
-                {
-                    if (priceDiff > 0)
-                    {
-                        dataPricePositive++;
-                    }
-                    if (priceDiff < 0)
-                    {
-                        dataPriceNegative++;
-                    }
-                }
-                //自动买多开仓
-                if (chkBuyOpen.Checked && dataPricePositive >= _StrategyConfig.dataPricePositiveCount)
-                {
-                    tradeType = 1;
-                }
-                //自动卖空开仓
-                if (chkSellOpen.Checked && dataPriceNegative >= _StrategyConfig.dataPricePositiveCount)
-                {
-                    tradeType = 2;
-                }
-                //自动平仓
-                // V20261026_EVENT_CLOSE_DIRECTION_FIX：平仓方向与非事件模式保持一致——
-                //   非事件模式：BidDiff[0] <= -BuyClose（下跌）才平多单；BidDiff[0] >= SellClose（上涨）才平空单。
-                // 原代码把方向写反了：连续上涨触发平多单、连续下跌触发平空单，
-                // 导致出现 +6 等上涨跳次时执行了"自动买平"。
-                //买多平仓：连续下跌
-                if (chkBuyClose.Checked && dataPriceNegative >= _StrategyConfig.dataPricePositiveCount)
-                {
-                    // buy close
-                    tradeType = 3;
-                }
-                //卖空平仓：连续上涨
-                if (chkSellClose.Checked && dataPricePositive >= _StrategyConfig.dataPricePositiveCount)
-                {
-                    //sell close
-                    tradeType = 4;
-                }
+                var result = _eventMomentum;
+                if (!_TradePara.EventFlag || result == null || result.Signal == 0)
+                    return -1;
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (_lastMomentumSignal != 0 &&
+                    (now - _lastMomentumSignal) * 1000.0 / System.Diagnostics.Stopwatch.Frequency < 1000)
+                    return -1;
 
+                // 保留原策略平仓优先级及交易类型编码。
+                int tradeType = -1;
+                if (result.Signal == 1)
+                    tradeType = IsTradeTypeAllowed(ActualTradeType(4, reverse, independent)) ? 4 :
+                        (IsTradeTypeAllowed(ActualTradeType(1, reverse, independent)) ? 1 : -1);
+                else if (result.Signal == 2)
+                    tradeType = IsTradeTypeAllowed(ActualTradeType(3, reverse, independent)) ? 3 :
+                        (IsTradeTypeAllowed(ActualTradeType(2, reverse, independent)) ? 2 : -1);
+                if (tradeType == -1) return -1;
+
+                WriteMomentumStat(new
+                {
+                    event_type = "SIGNAL",
+                    signal_id = Guid.NewGuid().ToString("N"),
+                    utc = DateTime.UtcNow.ToString("O"),
+                    platform = _MainFormPara.PlatformCode,
+                    account = _Account == null ? null : _Account.UserCode,
+                    symbol = _TradeSymbol,
+                    signal = result.Signal,
+                    original_trade_type = tradeType,
+                    trade_type = ActualTradeType(tradeType, reverse, independent),
+                    reverse_flag = reverse,
+                    side = result.Signal == 1 ? "UP" : "DOWN",
+                    ds_bid = _DSQuote.Bid,
+                    ds_ask = _DSQuote.Ask,
+                    up_count = result.UpCount,
+                    down_count = result.DownCount,
+                    up_ratio = result.UpRatio,
+                    down_ratio = result.DownRatio,
+                    net_change = result.NetChange,
+                    momentum_ratio = result.MomentumRatio,
+                    change_500ms = result.Change500Ms,
+                    change_200ms = result.Change200Ms,
+                    window_ms = _tickMomentum.WindowMs,
+                    min_jump = _tickMomentum.MinJump,
+                    min_tick_count = _tickMomentum.MinTickCount,
+                    min_direction_ratio = _tickMomentum.MinDirectionRatio,
+                    min_net_change = _tickMomentum.MinNetChange,
+                    min_momentum_ratio = _tickMomentum.MinMomentumRatio,
+                    max_spread = _tickMomentum.MaxSpread
+                });
+                _lastMomentumSignal = now;
+                _eventMomentum = null;
+                _tickMomentum.Reset(); // 消费当前窗口，下一次必须重新积累Tick。
+                _Log.LogInfo(string.Format(CultureInfo.InvariantCulture,
+                    "[TICK_MOMENTUM] tradeType={0} up={1} down={2} upRatio={3:F2} downRatio={4:F2} net={5:F2} momentum={6:F2} change500={7:F2} change200={8:F2}",
+                    tradeType, result.UpCount, result.DownCount, result.UpRatio, result.DownRatio,
+                    result.NetChange, result.MomentumRatio, result.Change500Ms, result.Change200Ms));
+                return tradeType;
             }
-            return tradeType;
         }
         /// <summary>
         /// 判断是否已经超过平仓时间,默认是平仓后2分钟才能开仓
@@ -2075,22 +2292,11 @@ namespace uClient
         /// <returns></returns>
         public bool IsOverOpenOrderTime()
         {
-            if (_CloseOrderTime == null)
+            lock (_autoTimeGate)
             {
-                return true;
-            }
-            DateTime currentTime = DateTime.Now;
-            // 计算当前时间和给定时间的差距
-            TimeSpan timeDifference = currentTime - _CloseOrderTime;
-            int t = TradeUtils.GetCloseTimeDuration(_TradePara.AutoCloseTimeDuration);
-            // 判断差距是否大于2分钟
-            if (timeDifference.TotalMinutes > t)
-            {
-                return true;
-            }
-            else
-            {
-                return false;
+                return !_autoSubmissionInProgress &&
+                    (_lastAutoCloseUtc == DateTime.MinValue ||
+                     (DateTime.UtcNow - _lastAutoCloseUtc).TotalMinutes >= AutoGuardMinutes(MinimumAutoReentryMinutes));
             }
         }
         /// <summary>
@@ -2108,8 +2314,10 @@ namespace uClient
         /// </summary>
         public void CancelCheckForSelected()
         {
-            if (chkBuyClose.Checked && _DSQuote.BidDiff[0] <= (double)-_TradePara.BuyClose ||
-                chkSellClose.Checked && _DSQuote.BidDiff[0] >= (double)_TradePara.SellClose)
+            bool reverse = _TradePara.ReverseFlag;
+            bool independent = !checkBox_AutoLock.Checked && checkBoxIndLock.Checked;
+            if (IsTradeTypeAllowed(ActualTradeType(3, reverse, independent)) && _DSQuote.BidDiff[0] <= (double)-_TradePara.BuyClose ||
+                IsTradeTypeAllowed(ActualTradeType(4, reverse, independent)) && _DSQuote.BidDiff[0] >= (double)_TradePara.SellClose)
             {
                 CancelCheck();
             }
@@ -2124,16 +2332,14 @@ namespace uClient
                 string result = "";
                 lock (_eventTradeLock)
                 {
-                    if (_DSQuote.BidDiffForEventTrade != null && _DSQuote.BidDiffForEventTrade.Count > 0)
-                    {
-                        result = string.Join(",", _DSQuote.BidDiffForEventTrade);
-                    }
+                    var m = _eventMomentum;
+                    if (m != null && m.Signal != 0)
+                        result = string.Format(CultureInfo.InvariantCulture,
+                            "UP:{0} DOWN:{1} NET:{2:F2} MOM:{3:F2}",
+                            m.UpCount, m.DownCount, m.NetChange, m.MomentumRatio);
                 }
                 if (result.Length > 0)
-                {
-                    string BidDiffMsg = DateTime.Now.ToString("HH:mm:ss") + " " + result;
-                    WriteBiddViewList(BidDiffMsg);
-                }
+                    WriteBiddViewList(DateTime.Now.ToString("HH:mm:ss") + " " + result);
             }
             else
             {
@@ -2223,6 +2429,7 @@ namespace uClient
                     checkBoxNotify.Checked = _TradePara.NotifyFlag;
                     checkboxTimezone.Text = _TradePara.Timezone.ToString();
                     checkBox_Event.Checked = _TradePara.EventFlag;
+                    checkBox_Reverse.Checked = _TradePara.ReverseFlag;
                     //平台基础信息
                     textBoxBrokerCode.Text = _Broker.BrokerCode;
                     textBoxBrokerName.Text = _Broker.BrokerName;
@@ -2664,9 +2871,13 @@ namespace uClient
                     _Log.LogInfo("[MT5][ORDER_UPDATE_NO_ORDER] type=" + _MT5._OrderUpdateEventArgs.Type);
                     return;
                 }
+                if (_MT5._OrderUpdateEventArgs.Type == UpdateType.MarketOpen) RecordAutoTiming(true);
+                else if (_MT5._OrderUpdateEventArgs.Type == UpdateType.MarketClose) RecordAutoTiming(false);
                 switch (_MT5._OrderUpdateEventArgs.Type)
                 {
                     case UpdateType.MarketOpen:
+                        RecordOpenStat("MT5", order.OrderType == mtapi.mt5.OrderType.Buy ? "BUY" : "SELL",
+                            order.Ticket, order.OpenPrice, order.Lots, "MARKET_OPEN");
                         //发送锁单消息
                         //参数说明M|BUY/SELL/SELL_CLOSE/BUY_CLOSE|Lot|Price|Point
                         if (_IsAutoOperationFlag)
@@ -2724,7 +2935,6 @@ namespace uClient
             if (_MT5._OrderUpdateEventArgs.Type == UpdateType.MarketOpen ||
                 _MT5._OrderUpdateEventArgs.Type == UpdateType.MarketClose)
             {
-                isOrderCompleted = true;
                 _Log.LogInfo("[MT5][ORDER_TERMINAL] 执行订单结束");
             }
         }
@@ -2747,7 +2957,6 @@ namespace uClient
                 }
                 return;
             }
-            _CloseOrderTime = DateTime.Now;
             string orderId = GetLockOrderId(_LockReceiveMsg);
             _LockReceiveMsg = "";
             //_Log.LogInfo("更新订单状态:IsAuto:" + _IsAutoOperationFlag +",OrderType:" + _OrderCreateType +",OnlyClose:"+ _OnlyCloseOrder);
@@ -2760,6 +2969,15 @@ namespace uClient
                         Dictionary<string, object> dic = uClient.Comm.Utils.GetSystemMessageReceived(_MF4._SystemMessage);
                         string orderType = _MF4._SystemMessage.Title;
                         string tradeSide = dic["TradeSide"].ToString();
+                        if (Comm.Enum.MarketOrderStatus.Accepted.Contains(orderType))
+                        {
+                            RecordOpenStat("MF4", Comm.Enum.Buy.Contains(tradeSide) ? "BUY" : "SELL",
+                                dic.ContainsKey("ServerPositionRef") ? dic["ServerPositionRef"] : null,
+                                dic.ContainsKey("Price") ? dic["Price"] : null,
+                                dic.ContainsKey("Lots") ? dic["Lots"] : null, "ACCEPTED_UNVERIFIED_FILL");
+                            RecordAutoTiming(true);
+                        }
+                        else if (Comm.Enum.LiquidationOrderStatus.Accepted.Contains(orderType)) RecordAutoTiming(false);
                         if (_IsAutoOperationFlag)
                         {
                             //开仓被接纳
@@ -2892,6 +3110,9 @@ namespace uClient
                             switch (_MT4._OrderProgressEventArgs.Type)
                             {
                                 case TradingAPI.MT4Server.ProgressType.Opened:
+                                    if (order != null) RecordOpenStat("MT4", order.Type == Op.Buy ? "BUY" : "SELL",
+                                        order.Ticket, order.OpenPrice, order.Lots, "OPENED");
+                                    RecordAutoTiming(true);
                                     //发送锁单消息
                                     //参数说明M|BUY/SELL/SELL_CLOSE/BUY_CLOSE|Lot|Price|Point
                                     if (_IsAutoOperationFlag)
@@ -2907,6 +3128,7 @@ namespace uClient
                                     }
                                     break;
                                 case TradingAPI.MT4Server.ProgressType.Closed:
+                                    RecordAutoTiming(false);
                                     //发送锁单消息
                                     if (_IsAutoOperationFlag)
                                     {
@@ -2960,6 +3182,9 @@ namespace uClient
                         switch (_V4._OrderProgressEvent.Type)
                         {
                             case Comm.ProgressType.Opened:
+                                if (positionv4 != null) RecordOpenStat("V4", Comm.Enum.Buy.Contains(positionv4.BuySell) ? "BUY" : "SELL",
+                                    null, positionv4.OpenPrice, positionv4.Lot, "OPENED");
+                                RecordAutoTiming(true);
                                 //发送锁单消息
                                 //参数说明M|BUY/SELL/SELL_CLOSE_/BUY_CLOSE|Lot|Price|Point
                                 if (_IsAutoOperationFlag)
@@ -2975,6 +3200,7 @@ namespace uClient
                                 }
                                 break;
                             case Comm.ProgressType.Closed:
+                                RecordAutoTiming(false);
                                 //发送锁单消息
                                 if (_IsAutoOperationFlag)
                                 {
@@ -3021,7 +3247,6 @@ namespace uClient
                     break;
             }
             //只要执行了订单信息程序，就认为该订单已完成
-            isOrderCompleted = true;
             _Log.LogInfo("执行订单结束");
         }
         /// <summary>
@@ -3029,6 +3254,7 @@ namespace uClient
         /// </summary>
         public void BroberQuote()
         {
+            // 平台行情仅更新自身报价；事件采集、分析和消费由 MarketQuote 独占。
             switch (_Platform.PlatformNo)
             {
                 case (int)Comm.Enum.Platform.MF4:
@@ -3036,10 +3262,6 @@ namespace uClient
                     {
                         _MF4.NewQuote();
                         _MF4.UpdateQuote();
-                        /*if (_TradePara.EventFlag)
-                        {
-                            _DSQuote.NewQuoteForEventTrade((double)_MF4._QuoteUpdatedEventArgs.Quote.BidPrice, _StrategyConfig.dataTimeDuration, _StrategyConfig.dataPriceDiffSize, _StrategyConfig.dataPriceDiffTotalCount);
-                        }*/
                     }
                     break;
                 case (int)Comm.Enum.Platform.MT4:
@@ -3047,10 +3269,6 @@ namespace uClient
                     {
                         _MT4.NewQuote();
                         _MT4.UpdateQuote();
-                        /*if (_TradePara.EventFlag)
-                        {
-                            _DSQuote.NewQuoteForEventTrade(_MT4._QuoteEventArgs.Bid, _StrategyConfig.dataTimeDuration, _StrategyConfig.dataPriceDiffSize, _StrategyConfig.dataPriceDiffTotalCount);
-                        }*/
                     }
                     break;
                 case (int)Comm.Enum.Platform.V4:
@@ -3065,161 +3283,8 @@ namespace uClient
                     {
                         _MT5.NewQuote();
                         _MT5.UpdateQuote();
-                        /*if (_TradePara.EventFlag)
-                        {
-                            _DSQuote.NewQuoteForEventTrade(_MT5._QuoteEventArgs.Bid, _StrategyConfig.dataTimeDuration, _StrategyConfig.dataPriceDiffSize, _StrategyConfig.dataPriceDiffTotalCount);
-                        }*/
                     }
                     break;
-            }
-            //买多单，使用报价是Quote.Ask
-            //卖空单，使用报价是Quote.Bid
-            //买多平仓单，使用报价是Quote.Bid
-            //卖空平仓单，使用报价是Quote.A
-            //自动交易已启动并且上次执行已完成
-            if (_TradePara.EventFlag && _DSQuote._EventValuehanged && _EnableAutoTrade &&
-                (chkBuyOpen.Checked || chkSellOpen.Checked || chkBuyClose.Checked || chkSellClose.Checked) &&
-                TryBeginExecuting())
-            {
-                try
-                {
-                    int tradeType = -1;
-                    //事件交易策略
-                    if (_TradePara.EventFlag)
-                    {
-                        lock (_eventTradeLock)
-                        {
-                            tradeType = EventAnalysis();
-                            if (tradeType > 0 && _DSQuote.BidDiffForEventTrade != null)
-                            {
-                                string PriceDiffList = string.Join(",", _DSQuote.BidDiffForEventTrade);
-                                _DSQuote.BidDiffForEventTrade.Clear();
-                                //_Log.LogInfo("事件单[tradeType=" + tradeType + "][" + PriceDiffList + "](1:BUY,2:SELL,3:CLOSE_BUY,4:CLOSE_SELL)");
-                            }
-                        }
-                    }
-
-                    //跳次分析完成，执行订单逻辑
-                    //上次订单已执行完成（订单返回更新状态后才算订单执行完成）
-                    //if (isOrderCompleted && tradeType != -1 && (DateTime.Now- priceCount).TotalSeconds >= 5 && TradeUtils.isTradeTime())
-                    if (isOrderCompleted && tradeType != -1)
-                    {
-                        //执行自动交易订单时，暂时取消自动交易功能，待订单完成后再回复自动交易                       
-                        isOrderCompleted = false;
-                        _IsAutoOperationFlag = true;
-                        _BrokerAndDSPriceDiffType = "0";
-                        //自动交易已启动，并且在锁仓情况下执行
-                        if (checkBox_AutoLock.Checked)
-                        {
-                            //_Log.LogInfo("执行自动订单开始");
-                            _OrderCreateType = "H";
-                            executedFlag = false;
-                            switch (_Platform.PlatformNo)
-                            {
-                                case (int)Comm.Enum.Platform.MF4:
-                                    _MF4._OrderCreateType = _OrderCreateType;
-                                    executedFlag = _MF4.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
-                                    break;
-                                case (int)Comm.Enum.Platform.MT4:
-                                    _MT4._OrderCreateType = _OrderCreateType;
-                                    executedFlag = _MT4.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
-                                    break;
-                                case (int)Comm.Enum.Platform.V4:
-                                    _V4._OrderCreateType = _OrderCreateType;
-                                    executedFlag = _V4.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
-                                    break;
-                                case (int)Comm.Enum.Platform.MT5:
-                                    _MT5._OrderCreateType = _OrderCreateType;
-                                    executedFlag = _MT5.AutoTradeTransaction2(tradeType, _IsAutoOperationFlag, out _SendTime);
-                                    break;
-                            }
-                            //发送订单完成后，停止自动交易，待订单更新后修改自动交易标识
-                            if (executedFlag)
-                            {
-                                isOrderCompleted = true;
-                                _Log.LogInfo("执行自动订单完成");
-                            }
-                            else
-                            {
-                                isOrderCompleted = true;
-                                _Log.LogInfo("无自动订单生成");
-                            }
-                        }
-                        //独立锁单,即不依赖于主窗口发送的锁单消息，只需要根据跳价自动进行锁单操作
-                        else if (checkBoxIndLock.Checked)
-                        {
-                            //_Log.LogInfo("执行独立锁单");
-                            _OrderCreateType = "C";
-                            switch (_Platform.PlatformNo)
-                            {
-                                case (int)Comm.Enum.Platform.MF4:
-                                    _MF4._OrderCreateType = _OrderCreateType;
-                                    break;
-                                case (int)Comm.Enum.Platform.MT4:
-                                    _MT4._OrderCreateType = _OrderCreateType;
-                                    break;
-                                case (int)Comm.Enum.Platform.V4:
-                                    _V4._OrderCreateType = _OrderCreateType;
-                                    break;
-                                case (int)Comm.Enum.Platform.MT5:
-                                    _MT5._OrderCreateType = _OrderCreateType;
-                                    break;
-                            }
-                            string AutoLockTradeSide = "";
-                            switch (tradeType)
-                            {
-                                case 1:
-                                    AutoLockTradeSide = "SELL";
-                                    break;
-                                case 2:
-                                    AutoLockTradeSide = "BUY";
-                                    break;
-                                case 3:
-                                    //独立锁单平仓只能是单边操作，所以出现买多的时候就直接平多单，对应主窗口平空单
-                                    AutoLockTradeSide = "SELL_CLOSE";
-                                    break;
-                                case 4:
-                                    //独立锁单平仓只能是单边操作，所以出现买空的时候就直接平空单，对应主窗口平多单
-                                    AutoLockTradeSide = "BUY_CLOSE";
-                                    break;
-                            }
-                            executedFlag = AutoLockProcess(AutoLockTradeSide);
-                            //发送订单完成后，停止自动交易，待订单更新后修改自动交易标识
-                            if (!executedFlag)
-                            {
-                                isOrderCompleted = true;
-                                _Log.LogInfo("无独立锁单生成");
-                            }
-                        }
-                        else
-                        {
-                            _Log.LogInfo("未选择消息锁单或独立锁单，不执行自动订单操作");
-                            isOrderCompleted = true;
-                        }
-                        //取消勾选，不用停止自动交易
-                        CancelCheck();
-                        _PriceCount = DateTime.Now;
-                    }
-                    // V20261022_EVENT_KEEP_CHECK：事件模式由 EventAnalysis 判断开平仓。
-                    // CancelCheckForSelected 使用的是非事件模式的倒平阈值（BuyClose/SellClose），
-                    // 第一个达到阈值的跳次（如 -6）就会取消全部勾选，导致后续跳次凑齐
-                    // （如 [-5,-6] 满足 2,5,2,2）时勾选已被清空、总开关进不去，事件单永远无法触发。
-                    // 因此事件模式下不再调用。
-                    if (!_TradePara.EventFlag)
-                    {
-                        CancelCheckForSelected();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    isOrderCompleted = true;
-                    _logger.Error("[平台行情] 跳次分析/下单异常: " + ex.Message + "  " + ex.StackTrace);
-                    _Log.LogInfo("[平台行情] 跳次分析/下单异常: " + ex.Message);
-                }
-                finally
-                {
-                    EndExecuting();
-                }
             }
         }
         /// <summary>
@@ -3257,7 +3322,6 @@ namespace uClient
                     else
                     {
                         _LockReceiveMsg = automsg;
-                        isOrderCompleted = false;
                         _OrderCreateType = "C";
                         switch (_Platform.PlatformNo)
                         {
@@ -3296,7 +3360,6 @@ namespace uClient
                     //发送订单完成后，停止自动交易，待订单更新后修改自动交易标识
                     if (!executedFlag)
                     {
-                        isOrderCompleted = true;
                         _Log.LogInfo("执行自动订单结束");
                     }
                 }
@@ -3347,19 +3410,19 @@ namespace uClient
                         {
                             case (int)Comm.Enum.Platform.MF4:
                                 _MF4._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _MF4.AutoTradeTransaction2(1, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(1, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT4:
                                 _MT4._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _MT4.AutoTradeTransaction2(1, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(1, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.V4:
                                 _V4._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _V4.AutoTradeTransaction2(1, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(1, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT5:
                                 _MT5._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _MT5.AutoTradeTransaction2(1, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(1, true, out _SendTime);
                                 break;
                         }
                         if (mexecutedFlag)
@@ -3375,19 +3438,19 @@ namespace uClient
                         {
                             case (int)Comm.Enum.Platform.MF4:
                                 _MF4._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _MF4.AutoTradeTransaction2(2, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(2, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT4:
                                 _MT4._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _MT4.AutoTradeTransaction2(2, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(2, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.V4:
                                 _V4._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _V4.AutoTradeTransaction2(2, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(2, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT5:
                                 _MT5._OrderCreateType = _OrderCreateType;
-                                mexecutedFlag = _MT5.AutoTradeTransaction2(2, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(2, true, out _SendTime);
                                 break;
                         }
                         if (mexecutedFlag)
@@ -3402,16 +3465,16 @@ namespace uClient
                         switch (_Platform.PlatformNo)
                         {
                             case (int)Comm.Enum.Platform.MF4:
-                                mexecutedFlag = _MF4.AutoTradeTransaction2(3, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(3, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT4:
-                                mexecutedFlag = _MT4.AutoTradeTransaction2(3, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(3, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.V4:
-                                mexecutedFlag = _V4.AutoTradeTransaction2(3, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(3, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT5:
-                                mexecutedFlag = _MT5.AutoTradeTransaction2(3, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(3, true, out _SendTime);
                                 break;
                         }
                         if (mexecutedFlag)
@@ -3426,16 +3489,16 @@ namespace uClient
                         switch (_Platform.PlatformNo)
                         {
                             case (int)Comm.Enum.Platform.MF4:
-                                mexecutedFlag = _MF4.AutoTradeTransaction2(4, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(4, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT4:
-                                mexecutedFlag = _MT4.AutoTradeTransaction2(4, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(4, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.V4:
-                                mexecutedFlag = _V4.AutoTradeTransaction2(4, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(4, true, out _SendTime);
                                 break;
                             case (int)Comm.Enum.Platform.MT5:
-                                mexecutedFlag = _MT5.AutoTradeTransaction2(4, true, out _SendTime);
+                                mexecutedFlag = SubmitTimedAutoTrade(4, true, out _SendTime);
                                 break;
                         }
                         if (mexecutedFlag)
@@ -3636,6 +3699,7 @@ namespace uClient
 
                 _dsEndpoint = dsAddress;
                 _dsStopRequested = false;
+                ResetEventMomentum();
                 _dsWorkerStopped.Reset();
 
                 try
@@ -3757,24 +3821,15 @@ namespace uClient
         /// </summary>
         public void AutoTradeParameterRefresh()
         {
-            if (isConnect())
+            if (InvokeRequired)
             {
-                if (_TradePara.AutoChecked && !isExecuting && isOrderCompleted)
-                {
-                    Task.Run(() =>
-                    {
-                        int t = TradeUtils.GetCloseTimeDuration(_TradePara.AutoCloseTimeDuration);
-                        if (t <= 0)
-                        {
-                            _Log.LogInfo("未选择自动平仓时间");
-                        }
-                        else
-                        {
-                            TradeUtils.SetAutoTradeParameters(t, IsOverOpenOrderTime(), gvPositions, chkBuyOpen, chkSellOpen, chkBuyClose, chkSellClose);
-                        }
-                    });
-                }
+                RunOnUiThread(AutoTradeParameterRefresh);
+                return;
             }
+            if (!isConnect() || !_TradePara.AutoChecked || isExecuting) return;
+            int t = AutoGuardMinutes(MinimumAutoHoldMinutes);
+            TradeUtils.SetAutoTradeParameters(t, IsOverOpenOrderTime(), gvPositions,
+                chkBuyOpen, chkSellOpen, chkBuyClose, chkSellClose);
         }
 
         public void comboBoxCloseTimeDuration_SelectedIndexChanged(object sender, EventArgs e)
@@ -4335,7 +4390,16 @@ namespace uClient
         }
         private void checkBox_QuotaCheck_CheckedChanged(object sender, EventArgs e)
         {
+            if (_TradePara == null) return;
             _TradePara.QuotaCheckFlag = checkBox_QuotaCheck.Checked;
+            if (!_TradePara.QuotaCheckFlag)
+            {
+                lock (_BrokerAndDSPriceDiffList)
+                {
+                    _BrokerAndDSPriceDiffList.Clear();
+                    _BrokerAndDSPriceDiffType = "0";
+                }
+            }
             _Log.LogInfo("价格检查功能" + (_TradePara.QuotaCheckFlag ? "启用" : "取消"));
         }
 
@@ -4464,8 +4528,18 @@ namespace uClient
 
         private void checkBox_Event_CheckedChanged(object sender, EventArgs e)
         {
+            if (_TradePara == null) return;
+            ResetEventMomentum();
             _TradePara.EventFlag = checkBox_Event.Checked;
             _Log.LogInfo("事件单功能" + (_TradePara.EventFlag ? "启用" : "取消"));
+        }
+
+        private void checkBox_Reverse_CheckedChanged(object sender, EventArgs e)
+        {
+            if (_TradePara == null) return;
+            _TradePara.ReverseFlag = checkBox_Reverse.Checked;
+            ResetEventMomentum();
+            _Log.LogInfo("反转开平仓功能" + (_TradePara.ReverseFlag ? "启用" : "取消"));
         }
     }
 }

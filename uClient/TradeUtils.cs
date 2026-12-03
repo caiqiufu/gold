@@ -1,21 +1,21 @@
-﻿using System;
+﻿using NLog;
+using System;
 using System.Linq;
 using System.Windows.Forms;
-using NLog;
 
 namespace uClient.Comm
 {
     public class TradeUtils
     {
         private static NLog.Logger _logger = LogManager.GetCurrentClassLogger();
-        
+
         /// <summary>
         /// 获取最新合约列表
         /// </summary>
         /// <param name="_Broker"></param>
         /// <param name="Symbol"></param>
         /// <returns></returns>
-        public static string[] GetLastSymbolList(Comm.Broker _Broker,string Symbol)
+        public static string[] GetLastSymbolList(Comm.Broker _Broker, string Symbol)
         {
             if (!_Broker.Symbol.Contains(Symbol))
             {
@@ -41,16 +41,16 @@ namespace uClient.Comm
         /// <param name="Point"></param>
         /// <param name="TradeSide"></param>
         /// <returns></returns>
-        public static bool GetAutoLockPrice(double AutoLockPoint,double CurrentPrice,double AutoLockPrice,double Point, string TradeSide)
+        public static bool GetAutoLockPrice(double AutoLockPoint, double CurrentPrice, double AutoLockPrice, double Point, string TradeSide)
         {
             double pp = 0.1;
             bool autoFlag = false;
-            switch (TradeSide) 
+            switch (TradeSide)
             {
                 case "BUY":
-                    if (CurrentPrice<= AutoLockPrice - Point * pp + AutoLockPoint * pp)
+                    if (CurrentPrice <= AutoLockPrice - Point * pp + AutoLockPoint * pp)
                     {
-                        autoFlag =  true;
+                        autoFlag = true;
                     }
                     break;
                 case "SELL":
@@ -81,13 +81,13 @@ namespace uClient.Comm
         /// <param name="OpenTime"></param>
         /// <param name="ServerTime"></param>
         /// <returns></returns>
-        public static bool IsCloseOrderTime(int CloseTimeDuration,DateTime ServerTime, DateTime OpenTime)
+        public static bool IsCloseOrderTime(int CloseTimeDuration, DateTime ServerTime, DateTime OpenTime)
         {
             if (CloseTimeDuration <= 0)
             {
                 return true;
             }
-            else 
+            else
             {
                 TimeSpan interval = ServerTime - OpenTime;
                 return interval.TotalMinutes >= CloseTimeDuration;
@@ -102,50 +102,25 @@ namespace uClient.Comm
         /// <param name="chkSellOpen"></param>
         /// <param name="chkBuyClose"></param>
         /// <param name="chkSellClose"></param>
-        public static void SetAutoTradeParameters(int CloseTimeDuration,bool OverOpenTimeDuration, DataGridView gvPositions,CheckBox chkBuyOpen, CheckBox chkSellOpen, CheckBox chkBuyClose, CheckBox chkSellClose)
+        public static void SetAutoTradeParameters(int CloseTimeDuration, bool OverOpenTimeDuration, DataGridView gvPositions, CheckBox chkBuyOpen, CheckBox chkSellOpen, CheckBox chkBuyClose, CheckBox chkSellClose)
         {
-            if (CloseTimeDuration>0)
+            if (CloseTimeDuration <= 0) return;
+            bool flat = gvPositions.Rows.Count == 0;
+            bool canClose = !flat;
+            foreach (DataGridViewRow row in gvPositions.Rows)
             {
-                if (gvPositions.Rows.Count == 0 && OverOpenTimeDuration)
+                TimeSpan elapsed;
+                if (row.IsNewRow || !TimeSpan.TryParse(Convert.ToString(row.Cells[8].Value), out elapsed)
+                    || elapsed.TotalMinutes < CloseTimeDuration)
                 {
-                    if (!chkBuyOpen.Checked)
-                    {
-                        chkBuyOpen.Checked = true;
-                        chkBuyClose.Checked = false;
-                    }
-                    if (!chkSellOpen.Checked)
-                    {
-                        chkSellOpen.Checked = true;
-                        chkSellClose.Checked = false;
-                    }
-                }
-                else if (gvPositions.Rows.Count > 0)
-                {
-                    DataGridViewRow row = gvPositions.Rows[0];
-                    string OrderOpenTimeDuration = row.Cells[8].Value.ToString();
-                    string[] times = OrderOpenTimeDuration.Split(':');
-                    TimeSpan ts = new TimeSpan(0, Convert.ToInt32(times[0]), Convert.ToInt32(times[1]), Convert.ToInt32(times[2]), 0);
-                    if (chkBuyOpen.Checked)
-                    {
-                        chkBuyOpen.Checked = false;
-                    }
-                    if (chkSellOpen.Checked)
-                    {
-                        chkSellOpen.Checked = false;
-                    }
-                    if (ts.TotalMinutes >= CloseTimeDuration)
-                    {
-                        if (!chkBuyClose.Checked)
-                        {
-                            chkBuyClose.Checked = true;
-                        }
-                        if (!chkSellClose.Checked)
-                        {
-                            chkSellClose.Checked = true;
-                        }
-                    }
+                    canClose = false;
+                    break;
                 }
             }
+            chkBuyOpen.Checked = flat && OverOpenTimeDuration;
+            chkSellOpen.Checked = flat && OverOpenTimeDuration;
+            chkBuyClose.Checked = canClose;
+            chkSellClose.Checked = canClose;
         }
         /// <summary>
         /// 平仓限制时间
@@ -154,11 +129,13 @@ namespace uClient.Comm
         /// <returns></returns>
         public static int GetCloseTimeDuration(string AutoCloseTimeDuration)
         {
-            if (!AutoCloseTimeDuration.Equals("无限制")&&!string.IsNullOrEmpty(AutoCloseTimeDuration))
+            if (!string.IsNullOrEmpty(AutoCloseTimeDuration) && !AutoCloseTimeDuration.Equals("无限制"))
             {
-                return Convert.ToInt32(AutoCloseTimeDuration.Substring(0, AutoCloseTimeDuration.Length - 4));
+                int minutes;
+                if (AutoCloseTimeDuration.Length > 4 && int.TryParse(AutoCloseTimeDuration.Substring(0, AutoCloseTimeDuration.Length - 4), out minutes)) return minutes;
+                return 3;
             }
-            else 
+            else
             {
                 return -1;
             }
@@ -173,12 +150,12 @@ namespace uClient.Comm
             string _strWorkingDayEnd = "04:30";
             TimeSpan dspWorkingDayStart = DateTime.Parse(_strWorkingDayStart).TimeOfDay;
             TimeSpan dspWorkingDayEnd = DateTime.Parse(_strWorkingDayEnd).TimeOfDay;
-            TimeSpan currentTime =  DateTime.Now.TimeOfDay;
+            TimeSpan currentTime = DateTime.Now.TimeOfDay;
             if (currentTime >= dspWorkingDayStart || currentTime <= dspWorkingDayEnd)
             {
                 return true;
             }
-            else 
+            else
             {
                 return false;
             }

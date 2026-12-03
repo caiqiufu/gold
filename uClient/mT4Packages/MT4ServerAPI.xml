@@ -471,6 +471,36 @@
             Disconnect exception. Can be null.
             </summary>
         </member>
+        <member name="T:TradingAPI.MT4Server.DoubleRequestException">
+            <summary>
+            Represents an exception that is thrown when request is made at the same time for same symbol and the same timeframe.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.DoubleRequestException.#ctor">
+            <summary>
+            Initializes a new instance of the <see cref="T:TradingAPI.MT4Server.DoubleRequestException"/> class.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.DoubleRequestException.#ctor(System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:TradingAPI.MT4Server.DoubleRequestException"/> class with a specified error message.
+            </summary>
+            <param name="message">The message that describes the error.</param>
+        </member>
+        <member name="M:TradingAPI.MT4Server.DoubleRequestException.#ctor(System.String,System.Exception)">
+            <summary>
+            Initializes a new instance of the <see cref="T:TradingAPI.MT4Server.DoubleRequestException"/> class with a specified error message and a reference to the inner exception that is the cause of this exception.
+            </summary>
+            <param name="message">The message that describes the error.</param>
+            <param name="innerException">The exception that is the cause of the current exception.</param>
+        </member>
+        <member name="M:TradingAPI.MT4Server.DoubleRequestException.#ctor(System.Runtime.Serialization.SerializationInfo,System.Runtime.Serialization.StreamingContext)">
+            <summary>
+            Initializes a new instance of the <see cref="T:TradingAPI.MT4Server.DoubleRequestException"/> class with serialized data.
+            </summary>
+            <param name="info">The object that holds the serialized object data.</param>
+            <param name="context">The contextual information about the source or destination.</param>
+        </member>
         <member name="T:TradingAPI.MT4Server.AccountType">
             <summary>
             Real, contest, demo
@@ -909,6 +939,17 @@
             Market execition. 
             </summary>
         </member>
+        <member name="M:TradingAPI.MT4Server.Connection.DigitsFromHardId(System.Byte[],System.Int32,System.Int32)">
+            <summary>
+            A run of decimal digits taken from the terminal hash, keeping the digits-only shape
+            of the Windows product-id fields the real terminal reports.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.Connection.ComputerNameFromHardId(System.Byte[])">
+            <summary>
+            A 4-character computer name derived from the terminal hash, same shape as before.
+            </summary>
+        </member>
         <member name="T:TradingAPI.MT4Server.ConvertBytes">
             <summary>
             Convert byte array to strings.
@@ -941,7 +982,7 @@
         </member>
         <member name="T:TradingAPI.MT4Server.EquityPoint">
             <summary>
-            Point of equity hiatory
+            Point of equity history
             </summary>
         </member>
         <member name="F:TradingAPI.MT4Server.EquityPoint.Time">
@@ -957,6 +998,36 @@
         <member name="F:TradingAPI.MT4Server.EquityPoint.Equity">
             <summary>
             Equity
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.EquityPoint.BalanceDrawdownRaw">
+            <summary>
+            Balance raw drawdown
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.EquityPoint.BalanceDrawdownRelative">
+            <summary>
+            Balance relative drawdown
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.EquityPoint.EquityDrawdownRaw">
+            <summary>
+            Balance raw drawdown
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.EquityPoint.EquityDrawdownRelative">
+            <summary>
+            Balance relative drawdown
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.EquityPoint.RealizedPL">
+            <summary>
+            Realized profit or loss
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.EquityPoint.UnrealizedPL">
+            <summary>
+            Unrealized profit or loss
             </summary>
         </member>
         <member name="T:TradingAPI.MT4Server.BalancePoint">
@@ -1500,6 +1571,11 @@
             Order state
             </summary>
         </member>
+        <member name="P:TradingAPI.MT4Server.Order.Digits">
+            <summary>
+            Number of digits after decimal point for the order symbol.
+            </summary>
+        </member>
         <member name="T:TradingAPI.MT4Server.OrderProgressEventHandler">
             <summary>
             Open/close progress of the order before ticket number assign.
@@ -1714,6 +1790,56 @@
             </summary>
             <returns>True if got reply from mt server, otherwise - false</returns>
         </member>
+        <member name="T:TradingAPI.MT4Server.OrderClientAsyncTaskExtensions">
+             <summary>
+             Genuinely asynchronous (event-driven, non-blocking) task-based trading wrappers for
+             <see cref="T:TradingAPI.MT4Server.OrderClient"/>.
+            
+             Unlike a <c>Task.Run(() =&gt; OrderSend(...))</c> wrapper - which simply parks a
+             thread-pool thread on the synchronous result-poll loop (<c>waitTransactionResult</c>) -
+             these methods send the trade request and return a Task that is completed from the
+             connection's existing socket reader thread, via the public <see cref="E:TradingAPI.MT4Server.OrderClient.OnOrderProgress"/>
+             event. No additional thread is blocked while the trade round-trips to the broker.
+            
+             Implemented entirely as extension methods in a separate file so the stock
+             <c>OrderClient</c> / <c>OrderTransaction</c> code and logic are left untouched. The request
+             is registered in the same <c>CmdHandler.Transactions</c> map the synchronous path uses,
+             so server replies are routed exactly as before; the only difference is how this layer
+             observes completion.
+             </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientAsyncTaskExtensions.SendAsync(TradingAPI.MT4Server.OrderClient,System.Byte[])">
+            <summary>
+            Builds the transaction, registers a waiter, sends the request and returns a Task
+            that completes when the server replies (or faults on timeout / send failure).
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientAsyncTaskExtensions.OrderSendAsyncTask(TradingAPI.MT4Server.OrderClient,System.String,TradingAPI.MT4Server.Op,System.Double,System.Double,System.Int32,System.Double,System.Double,System.String,System.Int32,System.DateTime,TradingAPI.MT4Server.PlacedType)">
+            <summary>
+            Open a position or place a pending order. Returns a Task that completes, without
+            blocking a thread, when the server replies.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientAsyncTaskExtensions.OrderModifyAsyncTask(TradingAPI.MT4Server.OrderClient,System.Int32,System.String,TradingAPI.MT4Server.Op,System.Double,System.Double,System.Double,System.Double,System.DateTime)">
+            <summary>
+            Modify a previously opened position or pending order.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientAsyncTaskExtensions.OrderCloseAsyncTask(TradingAPI.MT4Server.OrderClient,System.String,System.Int32,System.Double,System.Double,System.Int32)">
+            <summary>
+            Close an opened order (full or partial).
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientAsyncTaskExtensions.OrderCloseByAsyncTask(TradingAPI.MT4Server.OrderClient,System.String,System.Int32,System.Int32)">
+            <summary>
+            Close a pair of opposite open orders (Close By).
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientAsyncTaskExtensions.OrderDeleteAsyncTask(TradingAPI.MT4Server.OrderClient,System.Int32,TradingAPI.MT4Server.Op,System.String,System.Double,System.Double)">
+            <summary>
+            Delete a pending order.
+            </summary>
+        </member>
         <member name="F:TradingAPI.MT4Server.OrderClientSafe.TradeTimeoutSafe">
             <summary>
             How long to wait for trade execution in milliseconds, if TradeTimeoutException no reply from server.
@@ -1776,6 +1902,115 @@
             <returns>Modified order.</returns>
             <exception cref="T:TradingAPI.MT4Server.TradeContextBusyException">All trade connections are busy.</exception>
             <exception cref="T:TradingAPI.MT4Server.TradeTimeoutException">No reply from server in TradeTimeout milliseconds.</exception>
+        </member>
+        <member name="T:TradingAPI.MT4Server.OrderClientSafeAsync">
+             <summary>
+             Async "safe" wrapper around <see cref="P:TradingAPI.MT4Server.OrderClientSafeAsync.OrderClient"/>, built on the *AsyncTask extension methods.
+            
+             The plain order calls wait <see cref="F:TradingAPI.MT4Server.OrderClient.TradeTimeout"/> for the broker's confirmation and
+             throw <see cref="T:TradingAPI.MT4Server.TradeTimeoutException"/> when it does not arrive. That is NOT a rejection: the request
+             reached the server, and the broker may have executed it with only the confirmation late or lost. A
+             caller that reacts by sending again places the order twice; a broker that acknowledges slowly turns
+             every retry into one more position.
+            
+             This wrapper therefore never re-sends blindly. After a timeout or a dropped connection it looks for
+             evidence that the request was executed - the opened orders while a late push may still land, then a
+             reconnect, whose login re-downloads the account's orders and is the authoritative snapshot, then the
+             order history - and returns that result. It sends again only when the account provably does not carry
+             the order, and stops after <see cref="P:TradingAPI.MT4Server.OrderClientSafeAsync.TradeTimeoutSafe"/> in total.
+            
+             Sends are correlated through the magic number. Without a caller-supplied magic a unique one is
+             generated, so any order carrying it is ours. With a caller-supplied magic (shared by many orders) the
+             match additionally requires the symbol, side, volume, comment and an open time not earlier than the
+             send.
+            
+             Broker rejections (<see cref="T:TradingAPI.MT4Server.ServerException"/>) are definitive answers and propagate unchanged.
+             </summary>
+        </member>
+        <member name="P:TradingAPI.MT4Server.OrderClientSafeAsync.TradeTimeoutSafe">
+            <summary>Total budget, in milliseconds, across all attempts before giving up with a trade timeout.</summary>
+        </member>
+        <member name="P:TradingAPI.MT4Server.OrderClientSafeAsync.LateReplyGraceMs">
+            <summary>
+            After a waiter timeout, how long to keep watching the opened orders for the late confirmation
+            before refreshing the snapshot from the server.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.#ctor(TradingAPI.MT4Server.OrderClient)">
+            <summary>
+            Wraps <paramref name="oc"/>. Its <see cref="F:TradingAPI.MT4Server.OrderClient.TradeTimeout"/> is left as it is: it is
+            shared by every operation on the session and must not change behind the caller's back.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.OrderSendAsync(System.String,TradingAPI.MT4Server.Op,System.Double,System.Double,System.Int32,System.Double,System.Double,System.String,System.Int32,System.DateTime,TradingAPI.MT4Server.PlacedType,System.Threading.CancellationToken)">
+            <summary>
+            Open a position or place a pending order. Returns the resulting order; when the broker executed the
+            request but the confirmation was lost, the order is located on the account and returned instead of
+            being sent a second time.
+            </summary>
+            <param name="magic">
+            The order's magic number. 0 lets the wrapper generate a unique one that is used to find the order
+            after a lost confirmation. A non-zero value is placed on the order as given.
+            </param>
+        </member>
+        <member name="T:TradingAPI.MT4Server.OrderClientSafeAsync.SendKey">
+            <summary>What identifies the order a send produced, so it can be found after a lost confirmation.</summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.OrderClientSafeAsync.SendKey.ClockTolerance">
+            <summary>Clock skew allowed between this process's idea of server time and the broker's open times.</summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.SendKey.SameSide(TradingAPI.MT4Server.Op,TradingAPI.MT4Server.Op)">
+            <summary>A pending order that was filled while we waited shows up as the market order of the same side.</summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.SendKey.CommentMatches(System.String,System.String)">
+            <summary>
+            MT4 servers truncate comments and some groups strip them, so a comment can confirm a match but
+            its absence must never force a re-send.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.NextCorrelationId">
+            <summary>A random positive magic number; MT4 magic numbers are 32-bit, so a timestamp does not fit.</summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.OrderCloseAsync(System.String,System.Int32,System.Double,System.Double,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Close an opened order, fully or partially. When the broker executed the request but the
+            confirmation was lost, the outcome is read from the account instead of the close being sent a
+            second time: the ticket's disappearance from the opened orders is the proof (MT4 keeps the closed
+            part under the original ticket and moves any remainder to a new one), and the broker's history
+            record is returned when it is already available, otherwise the order as it was before the close.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.OrderDeleteAsync(System.Int32,TradingAPI.MT4Server.Op,System.String,System.Double,System.Double,System.Threading.CancellationToken)">
+            <summary>
+            Delete a pending order. When the confirmation was lost, the order's disappearance from the account
+            is taken as the result instead of the delete being sent again.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.OrderModifyAsync(System.Int32,System.String,TradingAPI.MT4Server.Op,System.Double,System.Double,System.Double,System.Double,System.DateTime,System.Threading.CancellationToken)">
+            <summary>
+            Modify an opened order's stops, or a pending order's price, stops and expiration. When the
+            confirmation was lost, the order is re-read from the account: if it already carries the requested
+            values the modification is reported as done.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.ModifiedOrder(System.Int32,TradingAPI.MT4Server.Op,System.Double,System.Double,System.Double,System.DateTime)">
+            <summary>The opened order when it already carries the requested values, otherwise null.</summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.WatchOpenedAsync(System.Func{System.Boolean},System.Threading.CancellationToken)">
+            <summary>
+            Polls <paramref name="resolved"/> against the opened orders for up to <see cref="P:TradingAPI.MT4Server.OrderClientSafeAsync.LateReplyGraceMs"/>.
+            Stops early when the connection is down, since no push can arrive then.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.ReconnectAsync(System.Threading.CancellationToken)">
+            <summary>
+            Reconnects the session. Besides restoring a dead socket, logging in again re-downloads the account's
+            opened orders, which is the only authoritative snapshot the MT4 client offers without a live push.
+            The blocking connect runs on the thread pool so the caller's thread is not parked.
+            </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.OrderClientSafeAsync.HistoryAsync(System.DateTime,System.Threading.CancellationToken)">
+            <summary>Closed orders since <paramref name="notBefore"/>; null when the history cannot be read (best effort).</summary>
         </member>
         <member name="T:TradingAPI.MT4Server.OrderProgressEventArgs">
             <summary>
@@ -2905,6 +3140,31 @@
             Quote retrieving, account information, order updates.
             </summary>
         </member>
+        <member name="F:TradingAPI.MT4Server.QuoteClient.PostFix">
+            <summary>
+            Symbol postfix if any (e.g. .m, .raw)
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.QuoteClient.LoginIdExPath">
+            <summary>
+            Legacy login-id service for the per-packet decode (/DecodeNew, /DecodeEx), used on every connect that does
+            not take the lic4 /checknew path (client build below 1479, or server build below 1470).
+            Production default; never point it at a staging host (lic4-stg refuses production keys with 401).
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.QuoteClient.ApiKey">
+            <summary>
+            API key from users.mtapi.io: the account key (GUID), or an mt5k_ license key created at mtapi.io for the
+            MT4 API (checked by the license service on servers build 1470+)
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.QuoteClient.LicenseWarning">
+            <summary>
+            Last warning from the license service about an mt5k_ license key in ApiKey (rotated in the mtapi.io
+            dashboard and in its grace period, or about to expire), also logged as a warning. Null = none.
+            Only set on servers that use the license service (build 1470+).
+            </summary>
+        </member>
         <member name="F:TradingAPI.MT4Server.QuoteClient.DisconnectCalledByUser">
             <summary>
             If you get OnDisonnect event, please use this flag to check if it was called by user.
@@ -2933,6 +3193,16 @@
         <member name="F:TradingAPI.MT4Server.QuoteClient.Encoding">
             <summary>
             Encoding for order comment field
+            </summary>
+        </member>
+        <member name="F:TradingAPI.MT4Server.QuoteClient.DisallowLocalConnections">
+            <summary>
+            Allow to connect to mt server located in local netwrok
+            </summary>
+        </member>
+        <member name="P:TradingAPI.MT4Server.QuoteClient.LastQuoteTime">
+            <summary>
+            Last quote time, refreshing goes with using incoming quotes. 
             </summary>
         </member>
         <member name="P:TradingAPI.MT4Server.QuoteClient.ServerBuild">
@@ -2991,9 +3261,19 @@
             Connect timeout in milliseconds
             </summary>
         </member>
+        <member name="F:TradingAPI.MT4Server.QuoteClient.ConnectTimeoutClusterMember">
+            <summary>
+            Maximum time in milliseconds to wait when connecting to each cluster member 
+            </summary>
+        </member>
         <member name="F:TradingAPI.MT4Server.QuoteClient.DisconnectTimeout">
             <summary>
             Disconnect timeout in milliseconds
+            </summary>
+        </member>
+        <member name="P:TradingAPI.MT4Server.QuoteClient.DisconnectOnSymbolUpdate">
+            <summary>
+            Dissconnect on symbol update to connect again and refresh data
             </summary>
         </member>
         <member name="P:TradingAPI.MT4Server.QuoteClient.Id">
@@ -3198,6 +3478,26 @@
             </summary>
             <exception cref="T:System.Exception">Not connected.</exception>
         </member>
+        <member name="M:TradingAPI.MT4Server.QuoteClient.GetQuoteClient(System.Int64,System.String,System.String,System.Int32,System.String)">
+            <summary>
+            Create QuoteClient and connect or return already connected QuoteClient for this user on this server.
+            </summary>
+            <param name="user"></param>
+            <param name="password"></param>
+            <param name="host"></param>
+            <param name="port"></param>
+            <returns></returns>
+        </member>
+        <member name="M:TradingAPI.MT4Server.QuoteClient.GetQuoteClient(System.Int32,System.String,System.String,System.Int32,System.String)">
+            <summary>
+            Create QuoteClient and connect or return already connected QuoteClient for this user on this server.
+            </summary>
+            <param name="user"></param>
+            <param name="password"></param>
+            <param name="host"></param>
+            <param name="port"></param>
+            <returns></returns>
+        </member>
         <member name="M:TradingAPI.MT4Server.QuoteClient.GetTickValue(System.String,System.Int32)">
             <summary>
             Tick value
@@ -3324,6 +3624,11 @@
             </summary>
             <param name="srv">SRV file as bytes. Please also check QuoteClient.LatestSrv</param>
             <returns>Main server with slave servers.</returns>
+        </member>
+        <member name="M:TradingAPI.MT4Server.QuoteClient.SaveServersIni(System.Collections.Generic.Dictionary{TradingAPI.MT4Server.MainServer,TradingAPI.MT4Server.Server[]})">
+            <summary>
+            Save server list.
+            </summary>
         </member>
         <member name="M:TradingAPI.MT4Server.QuoteClient.LoadServersIni(System.String)">
             <summary>
@@ -3494,7 +3799,16 @@
             <param name="from">Start time of history.</param>
             <param name="count">Number of requested histories.</param>
         </member>
-        <member name="M:TradingAPI.MT4Server.QuoteClient.DownloadQuoteHistory(System.String,TradingAPI.MT4Server.Timeframe,System.DateTime,System.Int16)">
+        <member name="M:TradingAPI.MT4Server.QuoteClient.DownloadQuoteHistory(System.String,TradingAPI.MT4Server.Timeframe,System.DateTime,System.Int32)">
+            <summary>
+            Downaload quote history.
+            </summary>
+            <param name="symbol">Symbol for trading.</param>
+            <param name="tf">Timeframe for quote history.</param>
+            <param name="from">Start time of history.</param>
+            <param name="count">Number of requested histories.</param>
+        </member>
+        <member name="M:TradingAPI.MT4Server.QuoteClient.DownloadQuoteHistoryAsync(System.String,TradingAPI.MT4Server.Timeframe,System.DateTime,System.Int32)">
             <summary>
             Downaload quote history.
             </summary>
@@ -3570,13 +3884,14 @@
             <param name="buy">If true - buy order, otherwise - sell order</param>
             <returns></returns>
         </member>
-        <member name="M:TradingAPI.MT4Server.QuoteClient.CalculateEquityHistory(System.DateTime,TradingAPI.MT4Server.QuoteClient,TradingAPI.MT4Server.EquityTimeframe)">
+        <member name="M:TradingAPI.MT4Server.QuoteClient.CalculateEquityHistory(System.DateTime,TradingAPI.MT4Server.QuoteClient,TradingAPI.MT4Server.EquityTimeframe,System.Boolean)">
             <summary>
             Calculate qquity history. Function execution can take long period of time because it request price history and order history inside
             </summary>
             <param name="from"></param>
             <param name="api"></param>
             <param name="timeframe"></param>
+            <param name="excludeSameBars">Remove repeated bars</param>
             <returns></returns>
         </member>
         <member name="T:TradingAPI.MT4Server.QuoteEventArgs">
@@ -3614,10 +3929,12 @@
             Low.
             </summary>
         </member>
-        <member name="M:TradingAPI.MT4Server.QuoteEventArgs.ToString">
+        <member name="F:TradingAPI.MT4Server.QuoteEventArgs.Spread">
             <summary>
-            Server time.
+            Spread.
             </summary>
+        </member>
+        <member name="M:TradingAPI.MT4Server.QuoteEventArgs.ToString">
             <summary>
             Convert to string.
             </summary>

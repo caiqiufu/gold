@@ -456,6 +456,7 @@
     <Compile Include="PlatformInf.cs" />
     <Compile Include="Position.cs" />
     <Compile Include="Quote.cs" />
+    <Compile Include="TickMomentumStrategy.cs" />
     <Compile Include="TradeForm.cs">
       <SubType>Form</SubType>
     </Compile>

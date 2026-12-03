@@ -902,7 +902,7 @@ namespace uClient.Broker
                     if (!received)
                     {
                         timeoutHeartbeatCount++;
-                        if (timeoutHeartbeatCount % 60 == 0)
+                        if (timeoutHeartbeatCount % 300 == 0)
                         {
                             _Log.LogInfo(string.Format(
                                 "[DS][WORKER_ALIVE] 连续 {0} 次超时未收到消息（约 {1} 分钟），DSType={2}",
@@ -1034,12 +1034,11 @@ namespace uClient.Broker
                     tradeType = 4;
                 }
                 //跳次分析完成，执行订单逻辑
-                //上次订单已执行完成（订单返回更新状态后才算订单执行完成）
-                //if (isOrderCompleted && tradeType != -1 && (DateTime.Now- priceCount).TotalSeconds >= 5 && TradeUtils.isTradeTime())
-                if (isOrderCompleted && tradeType != -1)
+                //按本次策略信号执行，不依赖上一笔订单完成状态。
+                if (tradeType != -1)
                 {
-                    //执行自动交易订单时，暂时取消自动交易功能，待订单完成后再回复自动交易
-                    isOrderCompleted = false;
+                    //执行本次自动交易订单。
+
                     _IsAutoOperationFlag = true;
                     //自动交易已启动，并且在锁仓情况下执行
                     if (checkBox_AutoLock.Checked)
@@ -1073,7 +1072,7 @@ namespace uClient.Broker
                         }
                         else
                         {
-                            isOrderCompleted = true;
+
                             _Log.LogInfo("无自动订单生成");
                         }
                     }
@@ -1104,14 +1103,14 @@ namespace uClient.Broker
                         //发送订单完成后，停止自动交易，待订单更新后修改自动交易标识
                         if (!executedFlag)
                         {
-                            isOrderCompleted = true;
+
                             _Log.LogInfo("无独立锁单生成");
                         }
                     }
                     else
                     {
                         _Log.LogInfo("未选择消息锁单或独立锁单，不执行自动订单操作");
-                        isOrderCompleted = true;
+
                     }
                     //取消勾选，不用停止自动交易
                     CancelCheck();
@@ -1328,7 +1327,7 @@ namespace uClient.Broker
         /// 2. Operation 决定交易动作。
         /// 3. Lots 传给原有 MT4/MT5 AutoTradeTransaction4 执行层。
         /// 4. executedFlag=true 表示平台执行层接受/生成了订单，不等于最终成交；
-        ///    最终完成状态仍由平台订单更新回调设置 isOrderCompleted。
+        ///    最终成交状态由平台订单更新回调确认，不使用全局完成标志阻塞其他交易入口。
         /// </summary>
         public async void EA2(string results)
         {
@@ -1352,23 +1351,15 @@ namespace uClient.Broker
                 return;
             }
 
-            // 在第一个 await 之前设置锁，防止多个消息并发进入。
+            // 在第一个 await 之前设置执行标志；不等待其他入口的订单完成状态。
             if (isExecuting)
             {
                 _Log.LogInfo("[EA2][BUSY] 正在执行上一条指令，拒绝本次并发指令：" +
                              cmd.Operation + " " + cmd.Symbol);
                 return;
             }
-
-            if (!isOrderCompleted)
-            {
-                _Log.LogInfo("[EA2][WAIT] 上一笔订单尚未收到完成确认，拒绝本次指令：" +
-                             cmd.Operation + " " + cmd.Symbol);
-                return;
-            }
-
             isExecuting = true;
-            isOrderCompleted = false;
+
             executedFlag = false;
 
             try
@@ -1490,15 +1481,15 @@ namespace uClient.Broker
                 }
                 else
                 {
-                    isOrderCompleted = true;
+
                     _Log.LogInfo("[EA2][FAILED] 平台未生成订单：" +
                                  cmd.Operation + " " + cmd.Symbol);
                 }
             }
             catch (Exception ex)
             {
-                // 执行层抛出异常时释放等待状态，允许后续指令重试。
-                isOrderCompleted = true;
+                // 执行层异常记录，后续指令不依赖全局订单完成标志。
+
                 _Log.LogInfo("[EA2][EXCEPTION] " + ex);
             }
             finally
@@ -1547,12 +1538,11 @@ namespace uClient.Broker
                 {
                     isExecuting = true;
                     //跳次分析完成，执行订单逻辑
-                    //上次订单已执行完成（订单返回更新状态后才算订单执行完成）
-                    //if (isOrderCompleted && tradeType != -1 && (DateTime.Now- priceCount).TotalSeconds >= 5 && TradeUtils.isTradeTime())
-                    if (isOrderCompleted && tradeType != -1)
+                    //按本次策略信号执行，不依赖上一笔订单完成状态。
+                    if (tradeType != -1)
                     {
-                        //执行自动交易订单时，暂时取消自动交易功能，待订单完成后再回复自动交易
-                        isOrderCompleted = false;
+                        //执行本次自动交易订单。
+
                         _IsAutoOperationFlag = true;
                         //EA2 策略下所有交易端都是C端,如果开单失败需要重试
                         _OrderCreateType = "H";
@@ -1587,7 +1577,7 @@ namespace uClient.Broker
                         }
                         else
                         {
-                            isOrderCompleted = true;
+
                             _Log.LogInfo("无自动订单生成");
                         }
                     }

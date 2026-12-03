@@ -75,6 +75,7 @@
             textBoxAccountCode = new TextBox();
             label4 = new Label();
             groupBox1 = new GroupBox();
+            checkBoxBettingAvailableFlag = new CheckBox();
             checkBoxAutoRefreshBetting = new CheckBox();
             checkBoxAutoClosePosition = new CheckBox();
             checkBoxAutoDeletePendingOrder = new CheckBox();
@@ -583,6 +584,7 @@
             // 
             // groupBox1
             // 
+            groupBox1.Controls.Add(checkBoxBettingAvailableFlag);
             groupBox1.Controls.Add(checkBoxAutoRefreshBetting);
             groupBox1.Controls.Add(checkBoxAutoClosePosition);
             groupBox1.Controls.Add(checkBoxAutoDeletePendingOrder);
@@ -601,6 +603,16 @@
             groupBox1.TabIndex = 13;
             groupBox1.TabStop = false;
             groupBox1.Text = "参数设置";
+            // 
+            // checkBoxBettingAvailableFlag
+            // 
+            checkBoxBettingAvailableFlag.Location = new Point(622, 18);
+            checkBoxBettingAvailableFlag.Name = "checkBoxBettingAvailableFlag";
+            checkBoxBettingAvailableFlag.Size = new Size(62, 30);
+            checkBoxBettingAvailableFlag.TabIndex = 81;
+            checkBoxBettingAvailableFlag.Text = "下赌";
+            checkBoxBettingAvailableFlag.UseVisualStyleBackColor = true;
+            checkBoxBettingAvailableFlag.CheckedChanged += checkBoxBettingAvailableFlag_CheckedChanged;
             // 
             // checkBoxAutoRefreshBetting
             // 
@@ -1724,5 +1736,6 @@
         private Button buttonbuttonOpenQPBettingSelector;
         private Label label33;
         private TextBox textBoxQPBettingCombos;
+        private CheckBox checkBoxBettingAvailableFlag;
     }
 }
